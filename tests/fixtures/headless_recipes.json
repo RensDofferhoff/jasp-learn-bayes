@@ -1,0 +1,37 @@
+{
+  "default_dataset": null,
+  "analyses": {
+    "LSbinaryclassification": {
+      "dataset": "binaryClassification.csv",
+      "options": {
+        "marker": "marker",
+        "labels": "condition"
+      },
+      "allow_plot_only": true
+    },
+    "LSbinomialestimation": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "LSbinomialtesting": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "LSgameofchance": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "LSgameofskill": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "LSBuffonsneedlesimulation": {
+      "options": {},
+      "allow_plot_only": true
+    },
+    "LSBuffonsneedlemanipulation": {
+      "options": {},
+      "allow_plot_only": true
+    }
+  }
+}

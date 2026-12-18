@@ -1,0 +1,186 @@
+{
+  "source": "jasp-stats/jaspLearnBayes/tests/testthat/test-ls*.R",
+  "LSgameofchance": {
+    "two_player": {
+      "players": [{"values": [1, 1]}, {"values": [2, 3]}],
+      "pointsToWin": 4,
+      "numberOfSimulatedGames": 500,
+      "rows": [
+        {"player": "A", "pointsGained": 1, "pChance": 0.333333333333333, "pAnalytical": 0.037037037037037},
+        {"player": "B", "pointsGained": 3, "pChance": 0.666666666666667, "pAnalytical": 0.962962962962963}
+      ]
+    },
+    "three_player": {
+      "players": [{"values": [1, 1]}, {"values": [1, 2]}, {"values": [2, 3]}],
+      "pointsToWin": 4,
+      "rows": [
+        {"player": "A", "pointsGained": 1, "pChance": 0.25, "pAnalytical": 0.02734375},
+        {"player": "B", "pointsGained": 2, "pChance": 0.25, "pAnalytical": 0.10546875},
+        {"player": "C", "pointsGained": 3, "pChance": 0.50, "pAnalytical": 0.8671875}
+      ]
+    }
+  },
+  "LSgameofskill": {
+    "two_player": {
+      "players": [{"values": [1, 1]}, {"values": [2, 3]}],
+      "pointsToWin": 4,
+      "rows": [
+        {"player": "A", "pointsGained": 1, "prior": 1, "pAnalytical": 0.0476190476190477},
+        {"player": "B", "pointsGained": 3, "prior": 2, "pAnalytical": 0.952380952380952}
+      ]
+    },
+    "three_player": {
+      "players": [{"values": [1, 1]}, {"values": [1, 2]}, {"values": [2, 3]}],
+      "pointsToWin": 4,
+      "rows": [
+        {"player": "A", "pointsGained": 1, "prior": 1, "pAnalytical": 0.0307692307692308},
+        {"player": "B", "pointsGained": 2, "prior": 1, "pAnalytical": 0.158041958041958},
+        {"player": "C", "pointsGained": 3, "prior": 2, "pAnalytical": 0.811188811188807}
+      ]
+    }
+  },
+  "LSBuffonsneedlemanipulation": {
+    "default_test": {
+      "numberOfCrosses": 10,
+      "numberOfThrows": 100,
+      "priorAlpha": 1,
+      "priorBeta": 1,
+      "lengthToDistanceProportion": 80,
+      "ciLevel": 0.95,
+      "min": 3,
+      "max": 3.2,
+      "highlight": true,
+      "summary": {
+        "nThrows": 100,
+        "crosses": 10,
+        "MLE": 16.0,
+        "Median": 16.4381357547624,
+        "lowerCI": 9.66364618026701,
+        "upperCI": 32.3161343887626,
+        "Mass": 0.0
+      }
+    }
+  },
+  "LSBuffonsneedlesimulation": {
+    "given_48_crosses": {
+      "numberOfCrosses": 48,
+      "numberOfThrows": 100,
+      "priorAlpha": 1,
+      "priorBeta": 1,
+      "lengthToDistanceProportion": 80,
+      "ciLevel": 0.95,
+      "min": 3,
+      "max": 3.2,
+      "summary": {
+        "nThrows": 100,
+        "crosses": 48,
+        "MLE": 3.33333333333333,
+        "Median": 3.33426320785458,
+        "lowerCI": 2.77007004360189,
+        "upperCI": 4.17585162520342,
+        "Mass": 0.201076042285508
+      }
+    }
+  },
+  "LSbinaryclassification": {
+    "pointEstimates": {
+      "prevalence": 0.1,
+      "sensitivity": 0.8,
+      "specificity": 0.8,
+      "confusionMatrix": {
+        "Prevalence": 0.1,
+        "Rareness": 0.9,
+        "Sensitivity": 0.8,
+        "Specificity": 0.8,
+        "False negative rate": 0.2,
+        "False positive rate": 0.2,
+        "True positive": 0.08,
+        "False negative": 0.02,
+        "False positive": 0.18,
+        "True negative": 0.72,
+        "Accuracy": 0.8,
+        "Positive predictive value": 0.307692307692308,
+        "Negative predictive value": 0.972972972972973
+      }
+    },
+    "data_binaryClassification_csv": {
+      "marker": "marker",
+      "labels": "condition",
+      "threshold": "0",
+      "priorPrevalenceAlpha": 1,
+      "priorPrevalenceBeta": 9,
+      "priorSensitivityAlpha": 8,
+      "priorSensitivityBeta": 2,
+      "priorSpecificityAlpha": 8,
+      "priorSpecificityBeta": 2,
+      "jags_posterior_means": {
+        "Prevalence": 0.120867116058606,
+        "Sensitivity": 0.908459191944529,
+        "Specificity": 0.523012980398656,
+        "True positive": 0.10980378553446,
+        "False positive": 0.419334882553907,
+        "True negative": 0.459798001387487,
+        "False negative": 0.0110633305241458,
+        "Positive predictive value": 0.20751578223418,
+        "Negative predictive value": 0.976501292947063,
+        "False discovery rate": 0.79248421776582,
+        "False omission rate": 0.0234987070529374,
+        "False positive rate": 0.476987019601344,
+        "False negative rate": 0.0915408080554712,
+        "Accuracy": 0.569601786921947
+      },
+      "exact_beta_posterior_means": {
+        "Prevalence": 0.12079207920792079,
+        "Sensitivity": 0.9083969465648855,
+        "Specificity": 0.5230596175478065
+      }
+    }
+  },
+  "LSbinomialestimation": {
+    "default_debug_contBinom": {
+      "summary": {"Successes": 58, "Failures": 42, "Total": 100},
+      "estimates": [
+        {"name": "Models Spike", "posterior": "spike at 0.5", "posteriorMean": 0.5, "prior": "spike at 0.5", "priorMean": 0.5},
+        {"name": "Models Beta", "posterior": "beta(59, 43)", "posteriorMean": 0.57843137254902, "prior": "beta(1, 1)", "priorMean": 0.5}
+      ],
+      "predictions": [
+        {"name": "Models Spike", "posterior": "spike at 0.5", "posteriorMean": 0.5, "dist": "binomial(1, 0.5)", "mean": 0.5, "sd": 0.5},
+        {"name": "Models Beta", "posterior": "beta(59, 43)", "posteriorMean": 0.57843137254902, "dist": "beta-binomial(1, 59, 43)", "mean": 0.57843137254902, "sd": 0.493810206253452}
+      ]
+    },
+    "counts_3_6": {
+      "estimates": [
+        {"name": "Models 1", "posterior": "spike at 0.5", "posteriorMean": 0.5, "prior": "spike at 0.5", "priorMean": 0.5},
+        {"name": "Models 2", "posterior": "beta(4, 7)", "posteriorMean": 0.363636363636364, "prior": "beta(1, 1)", "priorMean": 0.5}
+      ]
+    },
+    "sequence_5_3": {
+      "summary": {"Successes": 5, "Failures": 3, "Total": 8},
+      "estimates": [
+        {"name": "Models 1", "posterior": "spike at 0.5", "posteriorMean": 0.5},
+        {"name": "Models 2", "posterior": "beta(6, 4)", "posteriorMean": 0.6}
+      ]
+    }
+  },
+  "LSbinomialtesting": {
+    "default_debug_facFive": {
+      "summary": {"Successes": 20, "Failures": 40, "Total": 60},
+      "tests_inclusion": [
+        {"name": "Hypothesis Spike", "prior": 0.5, "logLik": -5.616913585436, "posterior": 0.181526448024068, "bf": 0.22178657769189},
+        {"name": "Hypothesis Beta", "prior": 0.5, "logLik": -4.11087386417331, "posterior": 0.818473551975932, "bf": 4.50883912997303}
+      ],
+      "bf01_best": [4.50883912997304, 1.0],
+      "logbf10_vs_spike": ["", 1.50603972126269]
+    },
+    "five_models_facFive_1_vs_4": {
+      "summary": {"Successes": 20, "Failures": 20, "Total": 40},
+      "tests_inclusion": [
+        {"name": "Hypothesis 1", "prior": 0.2, "logLik": -5.37126513656346, "posterior": 0.0239703559049214, "bf": 0.0982361798125317},
+        {"name": "Hypothesis 2", "prior": 0.2, "logLik": -5.37126513656346, "posterior": 0.0239703559049214, "bf": 0.0982361798125317},
+        {"name": "Hypothesis 3", "prior": 0.2, "logLik": -5.56354817204294, "posterior": 0.0197773008984337, "bf": 0.0807053373343048},
+        {"name": "Hypothesis 4", "prior": 0.2, "logLik": -2.07648042914739, "posterior": 0.646519010917071, "bf": 7.31602582186271},
+        {"name": "Hypothesis 5", "prior": 0.2, "logLik": -2.89292031955249, "posterior": 0.285762976374653, "bf": 1.60038176080074}
+      ]
+    }
+  }
+}
