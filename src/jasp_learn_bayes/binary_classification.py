@@ -258,8 +258,7 @@ def _round_preserve_sum(x: np.ndarray, total: int) -> np.ndarray:
     return y
 
 
-@jasp.step(cache="always")
-def _draw_posterior_samples_step(
+def _draw_posterior_samples_impl(
     tp: float,
     fp: float,
     fn: float,
@@ -605,6 +604,36 @@ def _draw_posterior_samples_step(
     }
 
 
+@jasp.step(cache="always")
+def _draw_posterior_samples_step(
+    tp: float,
+    fp: float,
+    fn: float,
+    tn: float,
+    pos_tests: int,
+    neg_tests: int,
+    update_prevalence: bool,
+    order_constraint: bool,
+    a_pi0: float,
+    b_pi0: float,
+    a_se0: float,
+    b_se0: float,
+    a_sp0: float,
+    b_sp0: float,
+    n_samples: int,
+    burnin: int,
+    thinning: int,
+    chains: int,
+    seed: int,
+) -> dict[str, np.ndarray]:
+    return _draw_posterior_samples_impl(
+        tp, fp, fn, tn,
+        pos_tests, neg_tests, update_prevalence, order_constraint,
+        a_pi0, b_pi0, a_se0, b_se0, a_sp0, b_sp0,
+        n_samples, burnin, thinning, chains, seed,
+    )
+
+
 def _summarize_draws_table(
     chains_dict: dict[str, np.ndarray], ci_level: float
 ) -> tuple[list[dict[str, Any]], dict[str, np.ndarray]]:
@@ -648,8 +677,18 @@ def _summarize_draws_table(
     return summary_rows, flat_draws
 
 
-@jasp.step(cache="auto")
-def _compute_varying_threshold_data_step(
+_VARYING_THRESHOLD_KEYS = (
+    "sensitivity",
+    "specificity",
+    "falsePositiveRate",
+    "truePositive",
+    "falsePositive",
+    "positivePredictiveValue",
+    "negativePredictiveValue",
+)
+
+
+def _compute_varying_threshold_draws_impl(
     marker_arr: np.ndarray,
     cond_arr: np.ndarray,
     threshold_main: float,
@@ -667,9 +706,8 @@ def _compute_varying_threshold_data_step(
     burnin: int,
     thinning: int,
     chains: int,
-    ci_level: float,
     seed: int,
-) -> list[dict[str, float]]:
+) -> list[dict[str, Any]]:
     if len(marker_arr) < 50:
         thresholds = np.concatenate([marker_arr, [threshold_main]])
     else:
@@ -677,8 +715,7 @@ def _compute_varying_threshold_data_step(
         thresholds = np.concatenate([qs, [threshold_main]])
     thresholds = np.sort(np.unique(thresholds))
 
-    alpha = 1.0 - float(ci_level)
-    rows: list[dict[str, float]] = []
+    rows: list[dict[str, Any]] = []
     for idx, th in enumerate(thresholds.tolist()):
         if (idx % 16) == 0:
             jasp.check_cancelled()
@@ -687,22 +724,79 @@ def _compute_varying_threshold_data_step(
         fp = float(np.sum((~cond_arr) & test_pos))
         fn = float(np.sum(cond_arr & (~test_pos)))
         tn = float(np.sum((~cond_arr) & (~test_pos)))
-        ch = _draw_posterior_samples_step(
+        ch = _draw_posterior_samples_impl(
             tp, fp, fn, tn,
             pos_tests, neg_tests, update_prev, order_constr,
             a_pi0, b_pi0, a_se0, b_se0, a_sp0, b_sp0,
             n_samples, burnin, thinning, chains, seed + idx + 1,
         )
         der = _compute_derived_metrics(ch["prevalence"], ch["sensitivity"], ch["specificity"])
-        row: dict[str, float] = {"threshold": float(th)}
-        for k in ("sensitivity", "specificity", "falsePositiveRate", "truePositive", "falsePositive", "positivePredictiveValue", "negativePredictiveValue"):
+        metrics: dict[str, np.ndarray] = {}
+        for k in _VARYING_THRESHOLD_KEYS:
             arr = der[k].ravel()
-            fin = arr[np.isfinite(arr)]
+            metrics[k] = arr[np.isfinite(arr)]
+        rows.append({"threshold": float(th), "metrics": metrics})
+    return rows
+
+
+@jasp.step(cache="always")
+def _compute_varying_threshold_draws_step(
+    marker_arr: np.ndarray,
+    cond_arr: np.ndarray,
+    threshold_main: float,
+    pos_tests: int,
+    neg_tests: int,
+    update_prev: bool,
+    order_constr: bool,
+    a_pi0: float,
+    b_pi0: float,
+    a_se0: float,
+    b_se0: float,
+    a_sp0: float,
+    b_sp0: float,
+    n_samples: int,
+    burnin: int,
+    thinning: int,
+    chains: int,
+    seed: int,
+) -> list[dict[str, Any]]:
+    return _compute_varying_threshold_draws_impl(
+        marker_arr,
+        cond_arr,
+        threshold_main,
+        pos_tests,
+        neg_tests,
+        update_prev,
+        order_constr,
+        a_pi0,
+        b_pi0,
+        a_se0,
+        b_se0,
+        a_sp0,
+        b_sp0,
+        n_samples,
+        burnin,
+        thinning,
+        chains,
+        seed,
+    )
+
+
+def _summarize_varying_threshold_rows(
+    draw_rows: list[dict[str, Any]], ci_level: float
+) -> list[dict[str, float]]:
+    alpha = 1.0 - float(ci_level)
+    out: list[dict[str, float]] = []
+    for item in draw_rows:
+        row: dict[str, float] = {"threshold": float(item["threshold"])}
+        metrics: dict[str, np.ndarray] = item["metrics"]
+        for k in _VARYING_THRESHOLD_KEYS:
+            fin = metrics[k]
             row[f"{k}_est"] = float(np.mean(fin)) if len(fin) else float("nan")
             row[f"{k}_lo"] = float(np.quantile(fin, alpha / 2.0)) if len(fin) else float("nan")
             row[f"{k}_hi"] = float(np.quantile(fin, 1.0 - alpha / 2.0)) if len(fin) else float("nan")
-        rows.append(row)
-    return rows
+        out.append(row)
+    return out
 
 
 def _varying_threshold_parametric(prev: float, sens: float, spec: float) -> dict[str, np.ndarray]:
@@ -2043,7 +2137,8 @@ def ls_binary_classification(
         ]
     else:
         eff_seed = int(opts.seed) if opts.set_seed else 1
-        chains_dict = _draw_posterior_samples_step(
+        draw_fn = _draw_posterior_samples_step if opts.set_seed else _draw_posterior_samples_impl
+        chains_dict = draw_fn(
             tp,
             fp,
             fn,
@@ -2273,7 +2368,12 @@ def ls_binary_classification(
     )
     if need_thresh and data_records is not None:
         eff_seed = int(opts.seed) if opts.set_seed else 1
-        thresh_rows = _compute_varying_threshold_data_step(
+        thresh_fn = (
+            _compute_varying_threshold_draws_step
+            if opts.set_seed
+            else _compute_varying_threshold_draws_impl
+        )
+        thresh_draws = thresh_fn(
             data_records["marker"],
             data_records["condition"],
             data_records["threshold"],
@@ -2291,9 +2391,9 @@ def ls_binary_classification(
             opts.varying_threshold_burnin,
             opts.varying_threshold_thinning,
             opts.varying_threshold_chains,
-            opts.ci_level,
             eff_seed,
         )
+        thresh_rows = _summarize_varying_threshold_rows(thresh_draws, opts.ci_level)
 
     # 5. All 12 Plots
     if opts.probability_positive_plot:

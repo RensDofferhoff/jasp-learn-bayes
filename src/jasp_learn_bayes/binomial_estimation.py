@@ -274,7 +274,7 @@ def _compute_estimation_summary_step(
     for m in models:
         prior_res = estimate_binomial_model(0, 0, m)
         post_res = estimate_binomial_model(n_succ, n_fail, m)
-        out.append({"name": m.name, "prior": prior_res, "posterior": post_res})
+        out.append({"prior": prior_res, "posterior": post_res})
     return out
 
 
@@ -311,16 +311,16 @@ def _compute_sequential_estimation_step(
                 cum_f += 1
         row_pt: dict[str, Any] = {"iteration": i}
         row_iv: dict[str, Any] = {"iteration": i}
-        for m in models:
+        for m_idx, m in enumerate(models):
             est = estimate_binomial_model(cum_s, cum_f, m)
             val = est[est_type]
             num_val = float(val) if isinstance(val, (int, float)) else float("nan")
             if math.isfinite(num_val):
-                pt_rows.append({"x": i, "y": num_val, "name": m.name})
+                pt_rows.append({"x": i, "y": num_val, "m_idx": m_idx})
             else:
                 for bp in parse_brace_points(val):
-                    dual_pt_rows.append({"x": i, "y": bp, "name": m.name})
-            row_pt[f"{m.name}_center"] = val
+                    dual_pt_rows.append({"x": i, "y": bp, "m_idx": m_idx})
+            row_pt[f"m_{m_idx}_center"] = val
 
             if ci_enabled:
                 segs, _ = compute_param_ci(
@@ -333,22 +333,22 @@ def _compute_sequential_estimation_step(
                                 "x": i,
                                 "y1": s_lo,
                                 "y2": s_hi,
-                                "name": m.name,
-                                "band": f"{m.name}#{seg_idx}",
+                                "m_idx": m_idx,
+                                "seg_idx": seg_idx,
                             }
                         )
                 if not segs or any(not (math.isfinite(a) and math.isfinite(b)) for a, b in segs):
-                    row_pt[f"{m.name}_CI"] = "∅"
+                    row_pt[f"m_{m_idx}_CI"] = "∅"
                 else:
-                    row_pt[f"{m.name}_CI"] = " and ".join(
+                    row_pt[f"m_{m_idx}_CI"] = " and ".join(
                         f"[{a:.3f}, {b:.3f}]" for a, b in segs
                     )
 
             _, cov = compute_param_ci(
                 cum_s, cum_f, m, "custom", 0.95, interval_lo, interval_hi, 1.0
             )
-            iv_rows.append({"x": i, "y": cov, "name": m.name})
-            row_iv[f"{m.name}_center"] = cov
+            iv_rows.append({"x": i, "y": cov, "m_idx": m_idx})
+            row_iv[f"m_{m_idx}_center"] = cov
 
         table_pt_rows.append(row_pt)
         table_iv_rows.append(row_iv)
@@ -433,7 +433,7 @@ def ls_binomial_estimation(
         return report
 
     models = evaluate_models(opts.models, kind="binEst")
-    models_dump = [m.model_dump(mode="python") for m in models]
+    models_dump = [{**m.model_dump(mode="python"), "name": ""} for m in models]
     n_succ = int(bin_data["n_successes"])
     n_fail = int(bin_data["n_failures"])
     y_seq: list[int] = list(bin_data["y"] or [])
@@ -454,12 +454,12 @@ def ls_binomial_estimation(
     ):
         footnotes.append("Please specify successes and failures.")
 
-    for item in est_rows_raw:
+    for m, item in zip(models, est_rows_raw):
         pr = item["prior"]
         po = item["posterior"]
         est_rows.append(
             {
-                "hypothesis": item["name"],
+                "hypothesis": m.name,
                 "prior": pr["distribution"],
                 "priorEst": pr[est_key],
                 "posterior": po["distribution"],
@@ -610,14 +610,36 @@ def ls_binomial_estimation(
                 opts.sequential_analysis_interval_estimate_plot_lower,
                 opts.sequential_analysis_interval_estimate_plot_upper,
             )
+            pt_rows_named = [
+                {"x": r["x"], "y": r["y"], "name": models[r["m_idx"]].name}
+                for r in seq_res["pt_rows"]
+            ]
+            dual_pt_rows_named = [
+                {"x": r["x"], "y": r["y"], "name": models[r["m_idx"]].name}
+                for r in seq_res.get("dual_pt_rows", [])
+            ]
+            ci_rows_named = [
+                {
+                    "x": r["x"],
+                    "y1": r["y1"],
+                    "y2": r["y2"],
+                    "name": models[r["m_idx"]].name,
+                    "band": f"{models[r['m_idx']].name}#{r['seg_idx']}",
+                }
+                for r in seq_res["ci_rows"]
+            ]
+            iv_rows_named = [
+                {"x": r["x"], "y": r["y"], "name": models[r["m_idx"]].name}
+                for r in seq_res["iv_rows"]
+            ]
             if opts.sequential_analysis_point_estimate_plot and (
-                seq_res["pt_rows"] or seq_res.get("dual_pt_rows")
+                pt_rows_named or dual_pt_rows_named
             ):
                 report.plot("plotsIterative", "Sequential Point Estimate", plot_sequential_lines(
-                        seq_res["pt_rows"],
+                        pt_rows_named,
                         y_label="Population proportion θ",
-                        ci_rows=seq_res["ci_rows"] if opts.sequential_analysis_point_estimate_plot_ci else None,
-                        dual_pt_rows=seq_res.get("dual_pt_rows"),
+                        ci_rows=ci_rows_named if opts.sequential_analysis_point_estimate_plot_ci else None,
+                        dual_pt_rows=dual_pt_rows_named,
                     ))
             if opts.sequential_analysis_point_estimate_plot and opts.sequential_analysis_point_estimate_plot_updating_table:
                 cols = [jasp.TableColumn(key="iteration", label="Observation", type="int")]
@@ -639,11 +661,19 @@ def ls_binomial_estimation(
                                 type="string",
                             )
                         )
+                table_pt_named = []
+                for raw_r in seq_res["table_pt_rows"]:
+                    nr: dict[str, Any] = {"iteration": raw_r["iteration"]}
+                    for m_idx, m in enumerate(models):
+                        nr[f"{m.name}_center"] = raw_r[f"m_{m_idx}_center"]
+                        if opts.sequential_analysis_point_estimate_plot_ci:
+                            nr[f"{m.name}_CI"] = raw_r[f"m_{m_idx}_CI"]
+                    table_pt_named.append(nr)
                 report.table(
                     "tableIterative",
                     title="Sequential Point Estimate Updating",
                     columns=cols,
-                    rows=seq_res["table_pt_rows"],
+                    rows=table_pt_named,
                 )
 
             if opts.sequential_analysis_interval_estimate_plot:
@@ -651,7 +681,7 @@ def ls_binomial_estimation(
                     lo_v = opts.sequential_analysis_interval_estimate_plot_lower
                     hi_v = opts.sequential_analysis_interval_estimate_plot_upper
                     report.plot("sequentialAnalysisIntervalEstimatePlot", "Sequential Interval Estimate", plot_sequential_lines(
-                            seq_res["iv_rows"],
+                            iv_rows_named,
                             y_label=f"P({lo_v:g} ≤ θ ≤ {hi_v:g})",
                         ))
                 else:
@@ -687,11 +717,17 @@ def ls_binomial_estimation(
                     jasp.TableColumn(key=f"{m.name}_center", label=m.name, type="number")
                     for m in models
                 ]
+                table_iv_named = []
+                for raw_r in seq_res["table_iv_rows"]:
+                    nr = {"iteration": raw_r["iteration"]}
+                    for m_idx, m in enumerate(models):
+                        nr[f"{m.name}_center"] = raw_r[f"m_{m_idx}_center"]
+                    table_iv_named.append(nr)
                 report.table(
                     "tableIterativeInterval",
                     title="Sequential Interval Probability Updating",
                     columns=cols,
-                    rows=seq_res["table_iv_rows"],
+                    rows=table_iv_named,
                 )
 
         if opts.sequential_analysis_stacked_distributions_plot:

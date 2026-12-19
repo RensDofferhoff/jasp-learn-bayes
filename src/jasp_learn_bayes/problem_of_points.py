@@ -331,7 +331,7 @@ def _simulate_skill_games(
     }
 
 
-@jasp.step(cache="auto")
+@jasp.step(cache="always")
 def _compute_cumulative_hpd(
     cum_wins_a: list[float], n_players: int, seed: int
 ) -> tuple[list[float], list[float]]:

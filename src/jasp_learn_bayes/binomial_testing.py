@@ -420,30 +420,18 @@ def _compute_testing_step(
     n_succ: int, n_fail: int, models_dump: list[dict[str, Any]]
 ) -> dict[str, list[Any]]:
     models = [ParsedBinomialModel.model_validate(m) for m in models_dump]
-    return test_models_marginal(n_succ, n_fail, models)
+    res = test_models_marginal(n_succ, n_fail, models)
+    return {k: v for k, v in res.items() if k != "name"}
 
 
 @jasp.step(cache="auto")
 def _compute_sequential_testing_step(
     y: list[int],
     models_dump: list[dict[str, Any]],
-    seq_type: str,
-    bf_comp: str,
-    bf_vs_name: str,
-    bf_type: str,
-) -> dict[str, Any]:
+) -> list[dict[str, Any]]:
     models = [ParsedBinomialModel.model_validate(m) for m in models_dump]
     n_obs = len(y)
-    names = [m.name for m in models]
-    best_idx = 0
-    if seq_type == "BF" and bf_comp == "best":
-        final_res = test_models_marginal(sum(1 for v in y if v == 1), sum(1 for v in y if v == 0), models)
-        lls = [v if math.isfinite(v) else float("-inf") for v in final_res["logLik"]]
-        best_idx = int(np.argmax(lls))
-    vs_idx = names.index(bf_vs_name) if (bf_comp == "vs" and bf_vs_name in names) else -1
-
-    plot_rows: list[dict[str, Any]] = []
-    table_rows: list[dict[str, Any]] = []
+    steps: list[dict[str, Any]] = []
     cs = 0
     cf = 0
     for it in range(0, n_obs + 1):
@@ -455,20 +443,15 @@ def _compute_sequential_testing_step(
             else:
                 cf += 1
         res = test_models_marginal(cs, cf, models)
-        vals = _compute_seq_values(res, seq_type, bf_comp, bf_type, best_idx, vs_idx)
-        for h_idx, m in enumerate(models):
-            if seq_type == "BF" and bf_comp == "vs" and h_idx == vs_idx:
-                continue
-            v = vals[h_idx]
-            if math.isfinite(v):
-                plot_rows.append({"x": it, "y": v, "name": m.name})
-        if it >= 1:
-            t_row: dict[str, Any] = {"iteration": it}
-            for h_idx, m in enumerate(models):
-                t_row[m.name] = vals[h_idx]
-            table_rows.append(t_row)
-
-    return {"plot_rows": plot_rows, "table_rows": table_rows}
+        steps.append(
+            {
+                "iteration": it,
+                "prior": res["prior"],
+                "logLik": res["logLik"],
+                "posterior": res["posterior"],
+            }
+        )
+    return steps
 
 
 def _recode_bf_val(bf10: float, bf_type: str) -> float:
@@ -969,7 +952,7 @@ def ls_binomial_testing(
         return report
 
     models = evaluate_models(opts.models, kind="binTest")
-    models_dump = [m.model_dump(mode="python") for m in models]
+    models_dump = [{**m.model_dump(mode="python"), "name": ""} for m in models]
     n_succ = int(bin_data["n_successes"])
     n_fail = int(bin_data["n_failures"])
     n_tot = n_succ + n_fail
@@ -977,7 +960,7 @@ def ls_binomial_testing(
 
     # 1. Testing Summary Table
     test_res = _compute_testing_step(n_succ, n_fail, models_dump)
-    names = test_res["name"]
+    names = [m.name for m in models]
     priors = test_res["prior"]
     log_liks = test_res["logLik"]
     posts = test_res["posterior"]
@@ -1453,14 +1436,42 @@ def ls_binomial_testing(
                 title="Sequential Predictive Performance",
             )
         else:
-            seq_res = _compute_sequential_testing_step(
-                y_seq,
-                models_dump,
-                seq_t,
-                opts.sequential_analysis_predictive_performance_plot_bf_comparison,
-                opts.sequential_analysis_predictive_performance_plot_bf_vs_hypothesis,
-                opts.sequential_analysis_predictive_performance_plot_bf_type,
-            )
+            seq_steps = _compute_sequential_testing_step(y_seq, models_dump)
+            bf_comp = opts.sequential_analysis_predictive_performance_plot_bf_comparison
+            bf_vs_name = opts.sequential_analysis_predictive_performance_plot_bf_vs_hypothesis
+            bf_type_seq = opts.sequential_analysis_predictive_performance_plot_bf_type
+            best_idx_seq = 0
+            if seq_t == "BF" and bf_comp == "best" and seq_steps:
+                lls = [v if math.isfinite(v) else float("-inf") for v in seq_steps[-1]["logLik"]]
+                best_idx_seq = int(np.argmax(lls))
+            vs_idx_seq = names.index(bf_vs_name) if (bf_comp == "vs" and bf_vs_name in names) else -1
+
+            plot_rows: list[dict[str, Any]] = []
+            table_rows: list[dict[str, Any]] = []
+            for st in seq_steps:
+                it = int(st["iteration"])
+                step_res = {
+                    "name": names,
+                    "prior": st["prior"],
+                    "logLik": st["logLik"],
+                    "posterior": st["posterior"],
+                }
+                vals = _compute_seq_values(
+                    step_res, seq_t, bf_comp, bf_type_seq, best_idx_seq, vs_idx_seq
+                )
+                for h_idx, m in enumerate(models):
+                    if seq_t == "BF" and bf_comp == "vs" and h_idx == vs_idx_seq:
+                        continue
+                    v = vals[h_idx]
+                    if math.isfinite(v):
+                        plot_rows.append({"x": it, "y": v, "name": m.name})
+                if it >= 1:
+                    t_row: dict[str, Any] = {"iteration": it}
+                    for h_idx, m in enumerate(models):
+                        t_row[m.name] = vals[h_idx]
+                    table_rows.append(t_row)
+
+            seq_res = {"plot_rows": plot_rows, "table_rows": table_rows}
             if seq_res["plot_rows"]:
                 y_lbl = (
                     _bf_header_label(opts.sequential_analysis_predictive_performance_plot_bf_type)
