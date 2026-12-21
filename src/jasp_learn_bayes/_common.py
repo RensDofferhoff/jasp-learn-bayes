@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import fractions
 import math
 import re
@@ -137,87 +136,9 @@ def make_footnotes(texts: Sequence[str | None]) -> list[jasp.Footnote]:
     return [jasp.Footnote(id=f"fn{i}", text=t) for i, t in enumerate(clean, start=1)]
 
 
-_ALLOWED_FUNCS: dict[str, Any] = {
-    "sqrt": math.sqrt,
-    "exp": math.exp,
-    "log": math.log,
-    "abs": abs,
-}
-_ALLOWED_CONSTS: dict[str, float] = {
-    "pi": math.pi,
-    "e": math.e,
-}
-
-
-def _eval_math_ast(node: ast.AST) -> float:
-    if isinstance(node, ast.Expression):
-        return _eval_math_ast(node.body)
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
-        return float(node.value)
-    if isinstance(node, ast.Name) and node.id in _ALLOWED_CONSTS:
-        return _ALLOWED_CONSTS[node.id]
-    if isinstance(node, ast.UnaryOp):
-        val = _eval_math_ast(node.operand)
-        if isinstance(node.op, ast.UAdd):
-            return +val
-        if isinstance(node.op, ast.USub):
-            return -val
-        raise ValueError("Unsupported unary operator")
-    if isinstance(node, ast.BinOp):
-        left = _eval_math_ast(node.left)
-        right = _eval_math_ast(node.right)
-        if isinstance(node.op, ast.Add):
-            return left + right
-        if isinstance(node.op, ast.Sub):
-            return left - right
-        if isinstance(node.op, ast.Mult):
-            return left * right
-        if isinstance(node.op, ast.Div):
-            return left / right
-        if isinstance(node.op, ast.Pow):
-            return left**right
-        raise ValueError("Unsupported binary operator")
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _ALLOWED_FUNCS:
-        if len(node.args) != 1 or node.keywords:
-            raise ValueError("Function requires exactly 1 positional argument")
-        return float(_ALLOWED_FUNCS[node.func.id](_eval_math_ast(node.args[0])))
-    raise ValueError("Unsupported expression")
-
-
 def parse_formula_num(val: Any, default: float = float("nan"), name: str = "value") -> float:
-    """Safely parse a numeric or QML FormulaField expression (e.g. `'1/2'`, `'sqrt(2)'`)."""
-    v = unwrap_qml(val)
-    if v is None:
-        return default
-    if isinstance(v, (list, tuple)):
-        if not v:
-            return default
-        v = unwrap_qml(v[0])
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        fv = float(v)
-        if not math.isfinite(fv):
-            raise ValueError(f"Invalid numeric value for '{name}'.")
-        return fv
-    s = str(v).strip()
-    if not s:
-        return default
-    try:
-        fv = float(s)
-        if not math.isfinite(fv):
-            raise ValueError(f"Invalid numeric value for '{name}': '{s}'")
-        return fv
-    except ValueError:
-        pass
-
-    expr_src = s.replace("^", "**")
-    try:
-        tree = ast.parse(expr_src, mode="eval")
-        res = float(_eval_math_ast(tree))
-    except Exception as exc:
-        raise ValueError(f"Invalid expression for '{name}': '{s}'") from exc
-    if not math.isfinite(res):
-        raise ValueError(f"Expression for '{name}' must evaluate to a finite number: '{s}'")
-    return res
+    """Safely parse a numeric or QML FormulaField expression via `jasp.parse_formula_num`."""
+    return jasp.parse_formula_num(val, default=default, name=name)
 
 
 def is_plain_numeric_str(val: Any) -> bool:
