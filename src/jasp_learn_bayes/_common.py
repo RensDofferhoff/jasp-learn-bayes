@@ -12,6 +12,7 @@ import polars as pl
 from scipy import stats
 
 import jasp
+import jasp_bayes as jbayes
 
 _CLEAN_ID_RE = re.compile(r"[^A-Za-z0-9_\-]+")
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
@@ -48,11 +49,7 @@ _GRAY_NUM_RE = re.compile(r"^(?:gray|grey)(?:100|[1-9]?[0-9])$")
 
 
 def import_jaspbayes() -> Any:
-    try:
-        import jaspbayes_rs as jb  # type: ignore[import-not-found]
-    except ImportError as exc:
-        raise RuntimeError("jaspbayes_rs is required for jasp_learn_bayes.") from exc
-    return jb
+    return jbayes.import_jaspbayes("jasp_learn_bayes")
 
 
 def is_valid_color(color: str) -> bool:

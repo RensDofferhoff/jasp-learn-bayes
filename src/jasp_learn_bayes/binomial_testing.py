@@ -11,6 +11,7 @@ import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 import jasp
+import jasp_bayes as jbayes
 
 from ._common import (
     clean_id,
@@ -455,19 +456,7 @@ def _compute_sequential_testing_step(
 
 
 def _recode_bf_val(bf10: float, bf_type: str) -> float:
-    if math.isnan(bf10):
-        return float("nan")
-    if bf_type == "BF01":
-        if bf10 == 0.0:
-            return float("inf")
-        if math.isinf(bf10):
-            return 0.0
-        return 1.0 / bf10
-    if bf_type == "LogBF10":
-        if bf10 <= 0.0:
-            return float("-inf")
-        return math.log(bf10)
-    return float(bf10)
+    return jbayes.recode_bf(bf10, bf_type)
 
 
 def _bf_pair_from_loglik(ll_num: float, ll_den: float, bf_type: str) -> float:
@@ -534,11 +523,7 @@ def _compute_seq_values(
 
 
 def _bf_header_label(bf_type: str) -> str:
-    if bf_type == "BF01":
-        return "BF₀₁"
-    if bf_type == "LogBF10":
-        return "log(BF₁₀)"
-    return "BF₁₀"
+    return jbayes.bf_header(bf_type)
 
 
 def _merge_spikes(spikes: list[tuple[float, float]]) -> list[tuple[float, float]]:

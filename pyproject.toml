@@ -9,6 +9,7 @@ description = "Learn Bayesian statistics with interactive binary classification,
 requires-python = ">=3.12"
 dependencies = [
     "altair>=5.4",
+    "jasp-bayes",
     "jasp-graphs",
     "jasp-sdk",
     "numpy>=2.0",
