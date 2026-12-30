@@ -243,21 +243,13 @@ def _compute_sequential_testing_step(
     return steps
 
 
-def _recode_bf_val(bf10: float, bf_type: str) -> float:
-    return jbayes.recode_bf(bf10, bf_type)
-
-
 def _bf_pair_from_loglik(ll_num: float, ll_den: float, bf_type: str) -> float:
     if math.isnan(ll_num) or math.isnan(ll_den):
         return float("nan")
     if ll_num == float("-inf") and ll_den == float("-inf"):
         return float("nan")
     log_bf10 = ll_num - ll_den
-    if bf_type == "LogBF10":
-        return float(log_bf10)
-    if bf_type == "BF01":
-        return exp_safe(-log_bf10)
-    return exp_safe(log_bf10)
+    return jbayes.recode_bf(jbayes.safe_exp(log_bf10), bf_type, log_bf10=log_bf10)
 
 
 def _inclusion_bf(po: float, pr: float, n_m: int, bf_type: str) -> float:
@@ -272,7 +264,7 @@ def _inclusion_bf(po: float, pr: float, n_m: int, bf_type: str) -> float:
             return float("inf")
         return 0.0 if bf_type == "BF01" else float("inf")
     bf10 = (po / (1.0 - po)) / (pr / (1.0 - pr))
-    return _recode_bf_val(bf10, bf_type)
+    return jbayes.recode_bf(bf10, bf_type)
 
 
 def _compute_seq_values(
@@ -308,10 +300,6 @@ def _compute_seq_values(
             )
             bfs.append(val)
     return bfs
-
-
-def _bf_header_label(bf_type: str) -> str:
-    return jbayes.bf_header(bf_type)
 
 
 def _merge_spikes(spikes: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -789,7 +777,7 @@ def ls_binomial_testing(
             jasp.TableColumn(key="prior", label="P(H)", type="number"),
             jasp.TableColumn(key="logLik", label="log(likelihood)", type="number"),
             jasp.TableColumn(key="posterior", label="P(H|data)", type="number"),
-            jasp.TableColumn(key="bf", label=_bf_header_label(bf_type), type="number"),
+            jasp.TableColumn(key="bf", label=jbayes.bf_header(bf_type), type="number"),
         ],
         rows=t_rows,
         footnotes=jasp.make_footnotes(fn_list),

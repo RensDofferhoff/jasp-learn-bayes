@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from scipy import integrate, optimize, special, stats
 
 import jasp
+import jasp_bayes as jbayes
 
 from ._common import (
     format_fraction_input,
@@ -227,15 +228,7 @@ def emit_data_summary_table(
 _GL_X, _GL_W = np.polynomial.legendre.leggauss(64)
 
 
-def exp_safe(x: float) -> float:
-    """Exponentiate `x` safely, mapping overflow/underflow to `inf`/`0.0`."""
-    if math.isnan(x):
-        return float("nan")
-    if x >= 709.782712893384:
-        return float("inf")
-    if x <= -745.1332191019412:
-        return 0.0
-    return math.exp(x)
+exp_safe = jbayes.safe_exp
 
 
 def format_ci_text(
@@ -309,7 +302,7 @@ def _beta_log_mass(lo: float, hi: float, a: float, b: float) -> float:
     mask = np.isfinite(lpdf) & (_GL_W > 0.0)
     if not np.any(mask):
         return float("-inf")
-    return float(special.logsumexp(lpdf[mask] + np.log(half * _GL_W[mask])))
+    return jbayes.logsumexp(lpdf[mask] + np.log(half * _GL_W[mask]))
 
 
 def beta_pdf_trunc(x: np.ndarray | float, a: float, b: float, lo: float = 0.0, hi: float = 1.0) -> np.ndarray:
@@ -646,14 +639,9 @@ def test_models_marginal(
     elif any(math.isnan(v) for v in log_liks):
         posts = [float("nan")] * len(models)
     else:
-        finite_idx = [i for i, ll in enumerate(log_liks) if math.isfinite(ll) and priors[i] > 0.0]
-        if not finite_idx:
+        if not any(math.isfinite(ll) and pr > 0.0 for ll, pr in zip(log_liks, priors)):
             raise ValueError("All hypotheses have zero marginal likelihood (-Inf) for the observed data.")
-        log_joint = np.array([math.log(priors[i]) + log_liks[i] for i in finite_idx], dtype=np.float64)
-        lse = float(special.logsumexp(log_joint))
-        posts = [0.0] * len(models)
-        for pos, idx in enumerate(finite_idx):
-            posts[idx] = float(math.exp(log_joint[pos] - lse))
+        posts = jbayes.compute_php_from_log_bfs(log_liks, priors)
 
     return {
         "name": names,

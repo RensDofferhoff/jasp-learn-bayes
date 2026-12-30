@@ -12,7 +12,9 @@ from pydantic import Field
 from scipy import optimize, special, stats
 
 import jasp
+import jasp_bayes as jbayes
 import jasp_graphs as jg
+import jasp_stats
 
 from ._common import (
     is_valid_color,
@@ -425,7 +427,7 @@ def _draw_posterior_samples_impl(
         mode_m = _fit_laplace_mode(flip=True)
         modes.append((True, mode_m))
         lzs = np.array([mode_p[4], mode_m[4]], dtype=np.float64)
-        ws = np.exp(lzs - special.logsumexp(lzs))
+        ws = np.asarray(jbayes.compute_php_from_log_bfs(lzs), dtype=np.float64)
     else:
         ws = np.array([1.0], dtype=np.float64)
 
@@ -600,9 +602,9 @@ def _summarize_draws_table(
         if len(fin) == 0:
             mean_v = med_v = sd_v = lo_v = hi_v = rhat_v = ess_v = float("nan")
         else:
-            mean_v = float(np.mean(fin))
+            mean_v, sd_raw = jasp_stats.safe_mean_and_std(fin, ddof=1)
             med_v = float(np.median(fin))
-            sd_v = float(np.std(fin, ddof=1)) if len(fin) > 1 else 0.0
+            sd_v = sd_raw if (len(fin) > 1 and math.isfinite(sd_raw)) else 0.0
             lo_v = float(np.quantile(fin, alpha / 2.0))
             hi_v = float(np.quantile(fin, 1.0 - alpha / 2.0))
             rhat_v, ess_v = rank_rhat_and_ess(mat)
@@ -1332,7 +1334,7 @@ def _plot_roc(
         tpr_d = flat_draws["sensitivity"]
         fin = np.isfinite(fpr_d) & np.isfinite(tpr_d)
         fpr_f, tpr_f = fpr_d[fin], tpr_d[fin]
-        if len(fpr_f) >= 20 and np.std(fpr_f) > 1e-6 and np.std(tpr_f) > 1e-6:
+        if len(fpr_f) >= 20 and jasp_stats.safe_std(fpr_f, ddof=0) > 1e-6 and jasp_stats.safe_std(tpr_f, ddof=0) > 1e-6:
             if len(fpr_f) > 4000:
                 step = len(fpr_f) // 4000
                 fpr_sub, tpr_sub = fpr_f[::step], tpr_f[::step]
@@ -1887,10 +1889,10 @@ def _plot_estimates(
                 axis=alt.Axis() if is_last else alt.Axis(labels=False, ticks=False, title=None),
             )
             dens_y = np.zeros_like(grid)
-            if len(fin) >= 10 and np.std(fin) > 1e-6:
+            if len(fin) >= 10 and jasp_stats.safe_std(fin, ddof=0) > 1e-6:
                 try:
-                    sub = fin[:: max(1, len(fin) // 4000)]
-                    dens_y = stats.gaussian_kde(sub)(grid)
+                    x_kde, y_kde, _ = jg.fft_gaussian_kde(fin, n_grid=256)
+                    dens_y = np.interp(grid, x_kde, y_kde, left=0.0, right=0.0)
                     dens_y = np.where(np.isfinite(dens_y), dens_y, 0.0)
                 except Exception:
                     dens_y = np.zeros_like(grid)

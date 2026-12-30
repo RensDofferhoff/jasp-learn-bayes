@@ -102,75 +102,34 @@ def format_fraction_input(raw_inp: Any, evaluated: float) -> str:
 
 def series_to_numeric(series: pl.Series) -> np.ndarray:
     """Defensively convert a Polars Series (including Categorical/Enum/String) to float64."""
-    if series.dtype in (
-        pl.Float32, pl.Float64,
-        pl.Int8, pl.Int16, pl.Int32, pl.Int64,
-        pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64,
-        pl.Boolean,
-    ):
-        return series.cast(pl.Float64).fill_null(float("nan")).to_numpy()
-
-    out = np.full(len(series), np.nan, dtype=np.float64)
-    str_vals = series.cast(pl.String).to_list()
-    for idx, raw in enumerate(str_vals):
-        if raw is None:
-            continue
-        s = str(raw).strip()
-        if not s or s.lower() in {"na", "nan", "null", "none"}:
-            continue
-        try:
-            out[idx] = float(s)
-        except ValueError:
-            out[idx] = np.nan
-    return out
+    return (
+        jasp.series_to_numeric(series)
+        .fill_null(float("nan"))
+        .to_numpy()
+        .astype(np.float64, copy=False)
+    )
 
 
 def series_to_factor_labels(series: pl.Series) -> list[str | None]:
-    """Convert any Polars Series into clean string factor labels (preserving None for nulls)."""
-    if series.dtype in (
-        pl.Int8, pl.Int16, pl.Int32, pl.Int64,
-        pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64,
-    ):
-        return [None if v is None else str(int(v)) for v in series.to_list()]
-
-    if series.dtype in (pl.Float32, pl.Float64):
+    """Convert any Polars Series into clean string factor labels (preserving None for nulls/NA strings)."""
+    if series.dtype.is_float():
         vals = series.cast(pl.Float64).to_list()
-        finite_vals = [v for v in vals if v is not None and math.isfinite(v)]
-        all_int = all(v == int(v) for v in finite_vals)
-        out: list[str | None] = []
-        for v in vals:
-            if v is None or not math.isfinite(v):
-                out.append(None)
-            elif all_int:
-                out.append(str(int(v)))
-            else:
-                out.append(f"{v:g}")
-        return out
-
+        return [
+            None if (v is None or not math.isfinite(v)) else jasp.format_level_value(v)
+            for v in vals
+        ]
     if series.dtype == pl.Boolean:
         return [None if v is None else ("true" if v else "false") for v in series.to_list()]
-
-    raw_strs = series.cast(pl.String).to_list()
-    return [None if v is None or str(v).strip().lower() in {"", "na", "nan"} else str(v) for v in raw_strs]
+    labels = jasp.series_to_factor_labels(series)
+    return [
+        None if (v is None or v.strip().lower() in {"", "na", "nan"}) else v
+        for v in labels
+    ]
 
 
 def hdi_samples(samples: np.ndarray, mass: float = 0.95) -> tuple[float, float]:
-    """Shortest (Chen-Shao) empirical Highest Posterior Density interval for 1D sample array."""
-    x = np.sort(np.asarray(samples, dtype=np.float64))
-    x = x[np.isfinite(x)]
-    n = len(x)
-    if n == 0:
-        return (float("nan"), float("nan"))
-    if n == 1:
-        return (float(x[0]), float(x[0]))
-    in_cred = int(math.floor(mass * n))
-    if in_cred < 1:
-        in_cred = 1
-    if in_cred >= n:
-        return (float(x[0]), float(x[-1]))
-    widths = x[in_cred:] - x[: n - in_cred]
-    idx = int(np.argmin(widths))
-    return (float(x[idx]), float(x[idx + in_cred]))
+    """Shortest (Chen-Shao) empirical Highest Posterior Density interval via `jasp_bayes.hpd_interval`."""
+    return jbayes.hpd_interval(np.asarray(samples, dtype=np.float64), float(mass))
 
 
 def hdi_density(
