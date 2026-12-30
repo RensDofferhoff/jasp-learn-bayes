@@ -8,21 +8,15 @@ from typing import Any, Literal
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 import jasp
 import jasp_bayes as jbayes
 
 from ._common import (
-    clean_id,
-    coerce_single_str,
-    coerce_str_list,
+    format_num_short,
     hdi_density,
     hdi_discrete,
-    make_footnotes,
-    normalize_ci_level,
-    parse_formula_num,
-    unwrap_qml,
 )
 from .binomial_common import (
     BinomialModelSpec,
@@ -48,7 +42,6 @@ from .binomial_common import (
     read_binomial_data,
     test_models_marginal,
 )
-from ._common import format_num_short
 
 PointEstType = Literal["mean", "median", "mode"]
 ParamCiType = Literal["central", "HPD", "custom", "support"]
@@ -56,322 +49,138 @@ PredCiType = Literal["central", "HPD", "custom"]
 BFType = Literal["BF10", "BF01", "LogBF10"]
 
 
-class LSBinomialTestingOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
-    introductory_text: bool = Field(default=False, alias="introductoryText")
-    color_palette: str = Field(default="colorblind", alias="colorPalette")
+class LSBinomialTestingOptions(jasp.OptionsModel):
+    introductory_text: jasp.QmlBool = False
+    color_palette: jasp.QmlStr = "colorblind"
 
     # Data input (`LSbinomialdatainput.qml`)
-    data_input_type: Literal["variable", "counts", "sequence"] = Field(
-        default="counts", alias="dataInputType"
-    )
-    data_counts_successes: int = Field(default=0, alias="dataCountsSuccesses", ge=0)
-    data_counts_failures: int = Field(default=0, alias="dataCountsFailures", ge=0)
-    data_sequence_sequence_of_observations: str = Field(
-        default="", alias="dataSequenceSequenceOfObservations"
-    )
-    data_sequence_successes: list[str] = Field(default_factory=list, alias="dataSequenceSuccesses")
-    data_sequence_failures: list[str] = Field(default_factory=list, alias="dataSequenceFailures")
-    data_variable_selected: str = Field(default="", alias="dataVariableSelected")
-    data_variable_successes: list[str] = Field(default_factory=list, alias="dataVariableSuccesses")
-    data_variable_failures: list[str] = Field(default_factory=list, alias="dataVariableFailures")
-    data_summary: bool = Field(default=True, alias="dataSummary")
+    data_input_type: Literal["variable", "counts", "sequence"] = "counts"
+    data_counts_successes: jasp.QmlInt = Field(default=0, ge=0)
+    data_counts_failures: jasp.QmlInt = Field(default=0, ge=0)
+    data_sequence_sequence_of_observations: jasp.QmlStr = ""
+    data_sequence_successes: jasp.QmlVars = Field(default_factory=list)
+    data_sequence_failures: jasp.QmlVars = Field(default_factory=list)
+    data_variable_selected: jasp.QmlVar = ""
+    data_variable_successes: jasp.QmlVars = Field(default_factory=list)
+    data_variable_failures: jasp.QmlVars = Field(default_factory=list)
+    data_summary: jasp.QmlBool = True
 
     # Hypotheses (`ComponentsList` + QML template fields)
     models: list[BinomialModelSpec] = Field(default_factory=list)
     name: Any = None
-    prior_weight: Any = Field(default=None, alias="priorWeight")
+    prior_weight: Any = None
     type: Any = None
-    beta_prior_alpha: Any = Field(default=None, alias="betaPriorAlpha")
-    beta_prior_beta: Any = Field(default=None, alias="betaPriorBeta")
-    spike_point: Any = Field(default=None, alias="spikePoint")
-    truncation_lower: Any = Field(default=None, alias="truncationLower")
-    truncation_upper: Any = Field(default=None, alias="truncationUpper")
+    beta_prior_alpha: Any = None
+    beta_prior_beta: Any = None
+    spike_point: Any = None
+    truncation_lower: Any = None
+    truncation_upper: Any = None
 
     # Prior and Posterior (`LStestingpriorandposterior.qml`)
-    prior_distribution_plot: bool = Field(default=False, alias="priorDistributionPlot")
-    prior_distribution_plot_type: Literal["conditional", "joint", "marginal"] = Field(
-        default="conditional", alias="priorDistributionPlotType"
-    )
-    prior_distribution_plot_conditional_point_estimate: bool = Field(
-        default=False, alias="priorDistributionPlotConditionalPointEstimate"
-    )
-    prior_distribution_plot_conditional_point_estimate_type: PointEstType = Field(
-        default="mean", alias="priorDistributionPlotConditionalPointEstimateType"
-    )
-    prior_distribution_plot_conditional_ci: bool = Field(
-        default=False, alias="priorDistributionPlotConditionalCi"
-    )
-    prior_distribution_plot_conditional_ci_type: Literal["central", "HPD", "custom"] = Field(
-        default="central", alias="priorDistributionPlotConditionalCiType"
-    )
-    prior_distribution_plot_conditional_ci_mass: float = Field(
-        default=0.95, alias="priorDistributionPlotConditionalCiMass", gt=0.0, le=1.0
-    )
-    prior_distribution_plot_conditional_ci_lower: float = Field(
-        default=0.25, alias="priorDistributionPlotConditionalCiLower"
-    )
-    prior_distribution_plot_conditional_ci_upper: float = Field(
-        default=0.75, alias="priorDistributionPlotConditionalCiUpper"
-    )
-    prior_distribution_plot_joint_type: Literal["overlying", "stacked"] = Field(
-        default="overlying", alias="priorDistributionPlotJointType"
-    )
-    prior_distribution_plot_marginal_point_estimate: bool = Field(
-        default=False, alias="priorDistributionPlotMarginalPointEstimate"
-    )
-    prior_distribution_plot_marginal_point_estimate_type: PointEstType = Field(
-        default="mean", alias="priorDistributionPlotMarginalPointEstimateType"
-    )
-    prior_distribution_plot_marginal_ci: bool = Field(
-        default=False, alias="priorDistributionPlotMarginalCi"
-    )
-    prior_distribution_plot_marginal_ci_type: Literal["central", "HPD", "custom"] = Field(
-        default="central", alias="priorDistributionPlotMarginalCiType"
-    )
-    prior_distribution_plot_marginal_ci_mass: float = Field(
-        default=0.95, alias="priorDistributionPlotMarginalCiMass", gt=0.0, le=1.0
-    )
-    prior_distribution_plot_marginal_ci_lower: float = Field(
-        default=0.25, alias="priorDistributionPlotMarginalCiLower"
-    )
-    prior_distribution_plot_marginal_ci_upper: float = Field(
-        default=0.75, alias="priorDistributionPlotMarginalCiUpper"
-    )
+    prior_distribution_plot: jasp.QmlBool = False
+    prior_distribution_plot_type: Literal["conditional", "joint", "marginal"] = "conditional"
+    prior_distribution_plot_conditional_point_estimate: jasp.QmlBool = False
+    prior_distribution_plot_conditional_point_estimate_type: PointEstType = "mean"
+    prior_distribution_plot_conditional_ci: jasp.QmlBool = False
+    prior_distribution_plot_conditional_ci_type: Literal["central", "HPD", "custom"] = "central"
+    prior_distribution_plot_conditional_ci_mass: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    prior_distribution_plot_conditional_ci_lower: jasp.QmlFloat = 0.25
+    prior_distribution_plot_conditional_ci_upper: jasp.QmlFloat = 0.75
+    prior_distribution_plot_joint_type: Literal["overlying", "stacked"] = "overlying"
+    prior_distribution_plot_marginal_point_estimate: jasp.QmlBool = False
+    prior_distribution_plot_marginal_point_estimate_type: PointEstType = "mean"
+    prior_distribution_plot_marginal_ci: jasp.QmlBool = False
+    prior_distribution_plot_marginal_ci_type: Literal["central", "HPD", "custom"] = "central"
+    prior_distribution_plot_marginal_ci_mass: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    prior_distribution_plot_marginal_ci_lower: jasp.QmlFloat = 0.25
+    prior_distribution_plot_marginal_ci_upper: jasp.QmlFloat = 0.75
 
-    posterior_distribution_plot: bool = Field(default=False, alias="posteriorDistributionPlot")
-    posterior_distribution_plot_type: Literal["conditional", "joint", "marginal"] = Field(
-        default="conditional", alias="posteriorDistributionPlotType"
-    )
-    posterior_distribution_plot_conditional_point_estimate: bool = Field(
-        default=False, alias="posteriorDistributionPlotConditionalPointEstimate"
-    )
-    posterior_distribution_plot_conditional_point_estimate_type: PointEstType = Field(
-        default="mean", alias="posteriorDistributionPlotConditionalPointEstimateType"
-    )
-    posterior_distribution_plot_conditional_ci: bool = Field(
-        default=False, alias="posteriorDistributionPlotConditionalCi"
-    )
-    posterior_distribution_plot_conditional_ci_type: ParamCiType = Field(
-        default="central", alias="posteriorDistributionPlotConditionalCiType"
-    )
-    posterior_distribution_plot_conditional_ci_mass: float = Field(
-        default=0.95, alias="posteriorDistributionPlotConditionalCiMass", gt=0.0, le=1.0
-    )
-    posterior_distribution_plot_conditional_ci_lower: float = Field(
-        default=0.25, alias="posteriorDistributionPlotConditionalCiLower"
-    )
-    posterior_distribution_plot_conditional_ci_upper: float = Field(
-        default=0.75, alias="posteriorDistributionPlotConditionalCiUpper"
-    )
-    posterior_distribution_plot_conditional_ci_bf: Any = Field(
-        default="1", alias="posteriorDistributionPlotConditionalCiBf"
-    )
-    posterior_distribution_plot_joint_type: Literal["overlying", "stacked"] = Field(
-        default="overlying", alias="posteriorDistributionPlotJointType"
-    )
-    posterior_distribution_plot_marginal_point_estimate: bool = Field(
-        default=False, alias="posteriorDistributionPlotMarginalPointEstimate"
-    )
-    posterior_distribution_plot_marginal_point_estimate_type: PointEstType = Field(
-        default="mean", alias="posteriorDistributionPlotMarginalPointEstimateType"
-    )
-    posterior_distribution_plot_marginal_ci: bool = Field(
-        default=False, alias="posteriorDistributionPlotMarginalCi"
-    )
-    posterior_distribution_plot_marginal_ci_type: ParamCiType = Field(
-        default="central", alias="posteriorDistributionPlotMarginalCiType"
-    )
-    posterior_distribution_plot_marginal_ci_mass: float = Field(
-        default=0.95, alias="posteriorDistributionPlotMarginalCiMass", gt=0.0, le=1.0
-    )
-    posterior_distribution_plot_marginal_ci_lower: float = Field(
-        default=0.25, alias="posteriorDistributionPlotMarginalCiLower"
-    )
-    posterior_distribution_plot_marginal_ci_upper: float = Field(
-        default=0.75, alias="posteriorDistributionPlotMarginalCiUpper"
-    )
-    posterior_distribution_plot_marginal_ci_bf: Any = Field(
-        default="1", alias="posteriorDistributionPlotMarginalCiBf"
-    )
-    posterior_distribution_plot_observed_proportion: bool = Field(
-        default=False, alias="posteriorDistributionPlotObservedProportion"
-    )
+    posterior_distribution_plot: jasp.QmlBool = False
+    posterior_distribution_plot_type: Literal["conditional", "joint", "marginal"] = "conditional"
+    posterior_distribution_plot_conditional_point_estimate: jasp.QmlBool = False
+    posterior_distribution_plot_conditional_point_estimate_type: PointEstType = "mean"
+    posterior_distribution_plot_conditional_ci: jasp.QmlBool = False
+    posterior_distribution_plot_conditional_ci_type: ParamCiType = "central"
+    posterior_distribution_plot_conditional_ci_mass: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    posterior_distribution_plot_conditional_ci_lower: jasp.QmlFloat = 0.25
+    posterior_distribution_plot_conditional_ci_upper: jasp.QmlFloat = 0.75
+    posterior_distribution_plot_conditional_ci_bf: Any = "1"
+    posterior_distribution_plot_joint_type: Literal["overlying", "stacked"] = "overlying"
+    posterior_distribution_plot_marginal_point_estimate: jasp.QmlBool = False
+    posterior_distribution_plot_marginal_point_estimate_type: PointEstType = "mean"
+    posterior_distribution_plot_marginal_ci: jasp.QmlBool = False
+    posterior_distribution_plot_marginal_ci_type: ParamCiType = "central"
+    posterior_distribution_plot_marginal_ci_mass: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    posterior_distribution_plot_marginal_ci_lower: jasp.QmlFloat = 0.25
+    posterior_distribution_plot_marginal_ci_upper: jasp.QmlFloat = 0.75
+    posterior_distribution_plot_marginal_ci_bf: Any = "1"
+    posterior_distribution_plot_observed_proportion: jasp.QmlBool = False
 
-    prior_and_posterior_distribution_plot: bool = Field(
-        default=False, alias="priorAndPosteriorDistributionPlot"
-    )
-    prior_and_posterior_distribution_plot_type: Literal["conditional", "joint", "marginal"] = Field(
-        default="conditional", alias="priorAndPosteriorDistributionPlotType"
-    )
-    prior_and_posterior_distribution_plot_observed_proportion: bool = Field(
-        default=False, alias="priorAndPosteriorDistributionPlotObservedProportion"
-    )
+    prior_and_posterior_distribution_plot: jasp.QmlBool = False
+    prior_and_posterior_distribution_plot_type: Literal["conditional", "joint", "marginal"] = "conditional"
+    prior_and_posterior_distribution_plot_observed_proportion: jasp.QmlBool = False
 
     # Prior Predictive Performance (`LStestingpredictiveperformance.qml`)
-    prior_predictive_performance_distribution_plot: bool = Field(
-        default=False, alias="priorPredictivePerformanceDistributionPlot"
-    )
-    prior_predictive_performance_distribution_plot_type: Literal["conditional", "joint", "marginal"] = Field(
-        default="conditional", alias="priorPredictivePerformanceDistributionPlotType"
-    )
-    prior_predictive_performance_distribution_plot_conditional_point_estimate: bool = Field(
-        default=False, alias="priorPredictivePerformanceDistributionPlotConditionalPointEstimate"
-    )
-    prior_predictive_performance_distribution_plot_conditional_point_estimate_type: PointEstType = Field(
-        default="mean", alias="priorPredictivePerformanceDistributionPlotConditionalPointEstimateType"
-    )
-    prior_predictive_performance_distribution_plot_conditional_ci: bool = Field(
-        default=False, alias="priorPredictivePerformanceDistributionPlotConditionalCi"
-    )
-    prior_predictive_performance_distribution_plot_conditional_ci_type: PredCiType = Field(
-        default="central", alias="priorPredictivePerformanceDistributionPlotConditionalCiType"
-    )
-    prior_predictive_performance_distribution_plot_conditional_ci_mass: float = Field(
-        default=0.95, alias="priorPredictivePerformanceDistributionPlotConditionalCiMass", gt=0.0, le=1.0
-    )
-    prior_predictive_performance_distribution_plot_conditional_ci_lower: float = Field(
-        default=0.0, alias="priorPredictivePerformanceDistributionPlotConditionalCiLower"
-    )
-    prior_predictive_performance_distribution_plot_conditional_ci_upper: float = Field(
-        default=1.0, alias="priorPredictivePerformanceDistributionPlotConditionalCiUpper"
-    )
-    prior_predictive_performance_distribution_plot_join_type: Literal["overlying", "stacked"] = Field(
-        default="overlying", alias="priorPredictivePerformanceDistributionPlotJoinType"
-    )
-    prior_predictive_performance_distribution_plot_marginal_point_estimate: bool = Field(
-        default=False, alias="priorPredictivePerformanceDistributionPlotMarginalPointEstimate"
-    )
-    prior_predictive_performance_distribution_plot_marginal_point_estimate_type: PointEstType = Field(
-        default="mean", alias="priorPredictivePerformanceDistributionPlotMarginalPointEstimateType"
-    )
-    prior_predictive_performance_distribution_plot_marginal_ci: bool = Field(
-        default=False, alias="priorPredictivePerformanceDistributionPlotMarginalCi"
-    )
-    prior_predictive_performance_distribution_plot_marginal_ci_type: PredCiType = Field(
-        default="central", alias="priorPredictivePerformanceDistributionPlotMarginalCiType"
-    )
-    prior_predictive_performance_distribution_plot_marginal_ci_mass: float = Field(
-        default=0.95, alias="priorPredictivePerformanceDistributionPlotMarginalCiMass", gt=0.0, le=1.0
-    )
-    prior_predictive_performance_distribution_plot_marginal_ci_lower: float = Field(
-        default=0.0, alias="priorPredictivePerformanceDistributionPlotMarginalCiLower"
-    )
-    prior_predictive_performance_distribution_plot_marginal_ci_upper: float = Field(
-        default=1.0, alias="priorPredictivePerformanceDistributionPlotMarginalCiUpper"
-    )
-    prior_predictive_performance_distribution_plot_observed_number_of_successess: bool = Field(
-        default=False, alias="priorPredictivePerformanceDistributionPlotObservedNumberOfSuccessess"
-    )
-    prior_predictive_performance_distribution_plot_predictions_table: bool = Field(
-        default=False, alias="priorPredictivePerformanceDistributionPlotPredictionsTable"
-    )
-    prior_predictive_performance_accuracy_plot: bool = Field(
-        default=False, alias="priorPredictivePerformanceAccuracyPlot"
-    )
-    prior_predictive_performance_accuracy_plot_type: Literal["conditional", "joint", "marginal"] = Field(
-        default="conditional", alias="priorPredictivePerformanceAccuracyPlotType"
-    )
-    prior_predictive_performance_bf_comparison: Literal["vs", "inclusion", "best"] = Field(
-        default="vs", alias="priorPredictivePerformanceBfComparison"
-    )
-    prior_predictive_performance_bf_vs_hypothesis: str = Field(
-        default="", alias="priorPredictivePerformanceBfVsHypothesis"
-    )
-    prior_predictive_performance_bf_type: BFType = Field(
-        default="BF10", alias="priorPredictivePerformanceBfType"
-    )
+    prior_predictive_performance_distribution_plot: jasp.QmlBool = False
+    prior_predictive_performance_distribution_plot_type: Literal["conditional", "joint", "marginal"] = "conditional"
+    prior_predictive_performance_distribution_plot_conditional_point_estimate: jasp.QmlBool = False
+    prior_predictive_performance_distribution_plot_conditional_point_estimate_type: PointEstType = "mean"
+    prior_predictive_performance_distribution_plot_conditional_ci: jasp.QmlBool = False
+    prior_predictive_performance_distribution_plot_conditional_ci_type: PredCiType = "central"
+    prior_predictive_performance_distribution_plot_conditional_ci_mass: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    prior_predictive_performance_distribution_plot_conditional_ci_lower: jasp.QmlFloat = 0.0
+    prior_predictive_performance_distribution_plot_conditional_ci_upper: jasp.QmlFloat = 1.0
+    prior_predictive_performance_distribution_plot_join_type: Literal["overlying", "stacked"] = "overlying"
+    prior_predictive_performance_distribution_plot_marginal_point_estimate: jasp.QmlBool = False
+    prior_predictive_performance_distribution_plot_marginal_point_estimate_type: PointEstType = "mean"
+    prior_predictive_performance_distribution_plot_marginal_ci: jasp.QmlBool = False
+    prior_predictive_performance_distribution_plot_marginal_ci_type: PredCiType = "central"
+    prior_predictive_performance_distribution_plot_marginal_ci_mass: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    prior_predictive_performance_distribution_plot_marginal_ci_lower: jasp.QmlFloat = 0.0
+    prior_predictive_performance_distribution_plot_marginal_ci_upper: jasp.QmlFloat = 1.0
+    prior_predictive_performance_distribution_plot_observed_number_of_successess: jasp.QmlBool = False
+    prior_predictive_performance_distribution_plot_predictions_table: jasp.QmlBool = False
+    prior_predictive_performance_accuracy_plot: jasp.QmlBool = False
+    prior_predictive_performance_accuracy_plot_type: Literal["conditional", "joint", "marginal"] = "conditional"
+    prior_predictive_performance_bf_comparison: Literal["vs", "inclusion", "best"] = "vs"
+    prior_predictive_performance_bf_vs_hypothesis: jasp.QmlStr = ""
+    prior_predictive_performance_bf_type: BFType = "BF10"
 
     # Sequential analysis (`LStestingsequential.qml`)
-    sequential_analysis_predictive_performance_plot: bool = Field(
-        default=False, alias="sequentialAnalysisPredictivePerformancePlot"
-    )
+    sequential_analysis_predictive_performance_plot: jasp.QmlBool = False
     sequential_analysis_predictive_performance_plot_type: Literal[
         "conditional", "joint", "marginal", "BF"
-    ] = Field(default="conditional", alias="sequentialAnalysisPredictivePerformancePlotType")
+    ] = "conditional"
     sequential_analysis_predictive_performance_plot_bf_comparison: Literal[
         "inclusion", "best", "vs"
-    ] = Field(
-        default="inclusion", alias="sequentialAnalysisPredictivePerformancePlotBfComparison"
-    )
-    sequential_analysis_predictive_performance_plot_bf_vs_hypothesis: str = Field(
-        default="", alias="sequentialAnalysisPredictivePerformancePlotBfVsHypothesis"
-    )
-    sequential_analysis_predictive_performance_plot_bf_type: BFType = Field(
-        default="BF10", alias="sequentialAnalysisPredictivePerformancePlotBfType"
-    )
-    sequential_analysis_predictive_performance_plot_updating_table: bool = Field(
-        default=False, alias="sequentialAnalysisPredictivePerformancePlotUpdatingTable"
-    )
+    ] = "inclusion"
+    sequential_analysis_predictive_performance_plot_bf_vs_hypothesis: jasp.QmlStr = ""
+    sequential_analysis_predictive_performance_plot_bf_type: BFType = "BF10"
+    sequential_analysis_predictive_performance_plot_updating_table: jasp.QmlBool = False
 
     # Posterior Prediction (`LStestingpredictions.qml`)
-    posterior_prediction_number_of_future_trials: int = Field(
-        default=10, alias="posteriorPredictionNumberOfFutureTrials", ge=1
-    )
-    posterior_prediction_summary_table: bool = Field(
-        default=False, alias="posteriorPredictionSummaryTable"
-    )
-    posterior_prediction_summary_table_point_estimate: PointEstType = Field(
-        default="mean", alias="posteriorPredictionSummaryTablePointEstimate"
-    )
-    posterior_prediction_distribution_plot: bool = Field(
-        default=False, alias="posteriorPredictionDistributionPlot"
-    )
-    posterior_prediction_distribution_plot_type: Literal["conditional", "joint", "marginal"] = Field(
-        default="conditional", alias="posteriorPredictionDistributionPlotType"
-    )
-    posterior_prediction_distribution_plot_conditional_point_estimate: bool = Field(
-        default=False, alias="posteriorPredictionDistributionPlotConditionalPointEstimate"
-    )
-    posterior_prediction_distribution_plot_conditional_point_estimate_type: PointEstType = Field(
-        default="mean", alias="posteriorPredictionDistributionPlotConditionalPointEstimateType"
-    )
-    posterior_prediction_distribution_plot_conditional_ci: bool = Field(
-        default=False, alias="posteriorPredictionDistributionPlotConditionalCi"
-    )
-    posterior_prediction_distribution_plot_conditional_ci_type: PredCiType = Field(
-        default="central", alias="posteriorPredictionDistributionPlotConditionalCiType"
-    )
-    posterior_prediction_distribution_plot_conditional_ci_mass: float = Field(
-        default=0.95, alias="posteriorPredictionDistributionPlotConditionalCiMass", gt=0.0, le=1.0
-    )
-    posterior_prediction_distribution_plot_conditional_ci_lower: float = Field(
-        default=0.0, alias="posteriorPredictionDistributionPlotConditionalCiLower"
-    )
-    posterior_prediction_distribution_plot_conditional_ci_upper: float = Field(
-        default=1.0, alias="posteriorPredictionDistributionPlotConditionalCiUpper"
-    )
-    posterior_prediction_distribution_plot_join_type: Literal["overlying", "stacked"] = Field(
-        default="overlying", alias="posteriorPredictionDistributionPlotJoinType"
-    )
-    posterior_prediction_distribution_plot_marginal_point_estimate: bool = Field(
-        default=False, alias="posteriorPredictionDistributionPlotMarginalPointEstimate"
-    )
-    posterior_prediction_distribution_plot_marginal_point_estimate_type: PointEstType = Field(
-        default="mean", alias="posteriorPredictionDistributionPlotMarginalPointEstimateType"
-    )
-    posterior_prediction_distribution_plot_marginal_ci: bool = Field(
-        default=False, alias="posteriorPredictionDistributionPlotMarginalCi"
-    )
-    posterior_prediction_distribution_plot_marginal_ci_type: PredCiType = Field(
-        default="central", alias="posteriorPredictionDistributionPlotMarginalCiType"
-    )
-    posterior_prediction_distribution_plot_marginal_ci_mass: float = Field(
-        default=0.95, alias="posteriorPredictionDistributionPlotMarginalCiMass", gt=0.0, le=1.0
-    )
-    posterior_prediction_distribution_plot_marginal_ci_lower: float = Field(
-        default=0.0, alias="posteriorPredictionDistributionPlotMarginalCiLower"
-    )
-    posterior_prediction_distribution_plot_marginal_ci_upper: float = Field(
-        default=1.0, alias="posteriorPredictionDistributionPlotMarginalCiUpper"
-    )
-    posterior_prediction_distribution_plot_as_sample_proportion: bool = Field(
-        default=False, alias="posteriorPredictionDistributionPlotAsSampleProportion"
-    )
-    posterior_prediction_distribution_plot_predictions_table: bool = Field(
-        default=False, alias="posteriorPredictionDistributionPlotPredictionsTable"
-    )
+    posterior_prediction_number_of_future_trials: jasp.QmlInt = Field(default=10, ge=1)
+    posterior_prediction_summary_table: jasp.QmlBool = False
+    posterior_prediction_summary_table_point_estimate: PointEstType = "mean"
+    posterior_prediction_distribution_plot: jasp.QmlBool = False
+    posterior_prediction_distribution_plot_type: Literal["conditional", "joint", "marginal"] = "conditional"
+    posterior_prediction_distribution_plot_conditional_point_estimate: jasp.QmlBool = False
+    posterior_prediction_distribution_plot_conditional_point_estimate_type: PointEstType = "mean"
+    posterior_prediction_distribution_plot_conditional_ci: jasp.QmlBool = False
+    posterior_prediction_distribution_plot_conditional_ci_type: PredCiType = "central"
+    posterior_prediction_distribution_plot_conditional_ci_mass: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    posterior_prediction_distribution_plot_conditional_ci_lower: jasp.QmlFloat = 0.0
+    posterior_prediction_distribution_plot_conditional_ci_upper: jasp.QmlFloat = 1.0
+    posterior_prediction_distribution_plot_join_type: Literal["overlying", "stacked"] = "overlying"
+    posterior_prediction_distribution_plot_marginal_point_estimate: jasp.QmlBool = False
+    posterior_prediction_distribution_plot_marginal_point_estimate_type: PointEstType = "mean"
+    posterior_prediction_distribution_plot_marginal_ci: jasp.QmlBool = False
+    posterior_prediction_distribution_plot_marginal_ci_type: PredCiType = "central"
+    posterior_prediction_distribution_plot_marginal_ci_mass: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    posterior_prediction_distribution_plot_marginal_ci_lower: jasp.QmlFloat = 0.0
+    posterior_prediction_distribution_plot_marginal_ci_upper: jasp.QmlFloat = 1.0
+    posterior_prediction_distribution_plot_as_sample_proportion: jasp.QmlBool = False
+    posterior_prediction_distribution_plot_predictions_table: jasp.QmlBool = False
 
     # QML RadioButton names (`LStestingpredictiveperformance.qml` / `LStestingsequential.qml`)
     vs: Any = None
@@ -381,39 +190,18 @@ class LSBinomialTestingOptions(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _coerce(cls, data: Any) -> Any:
+    def _infer_variable_input_type(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
-        out = dict(data)
-        if "dataVariableSelected" in out:
-            out["dataVariableSelected"] = coerce_single_str(out["dataVariableSelected"])
-        if "dataInputType" not in out and "data_input_type" not in out:
-            if out.get("dataVariableSelected"):
-                out["dataInputType"] = "variable"
-        for list_k in (
-            "dataVariableSuccesses",
-            "dataVariableFailures",
-            "dataSequenceSuccesses",
-            "dataSequenceFailures",
-        ):
-            if list_k in out:
-                out[list_k] = coerce_str_list(out[list_k])
-        for ci_k in (
-            "priorDistributionPlotConditionalCiMass",
-            "priorDistributionPlotMarginalCiMass",
-            "posteriorDistributionPlotConditionalCiMass",
-            "posteriorDistributionPlotMarginalCiMass",
-            "priorPredictivePerformanceDistributionPlotConditionalCiMass",
-            "priorPredictivePerformanceDistributionPlotMarginalCiMass",
-            "posteriorPredictionDistributionPlotConditionalCiMass",
-            "posteriorPredictionDistributionPlotMarginalCiMass",
-        ):
-            if ci_k in out:
-                out[ci_k] = normalize_ci_level(out[ci_k])
-        if "models" in out:
-            raw_m = unwrap_qml(out["models"])
-            out["models"] = list(raw_m) if isinstance(raw_m, list) else []
-        return out
+        if "dataInputType" not in data and "data_input_type" not in data:
+            if data.get("dataVariableSelected") or data.get("data_variable_selected"):
+                return {**data, "data_input_type": "variable"}
+        return data
+
+    @field_validator("models", mode="before")
+    @classmethod
+    def _coerce_models(cls, v: Any) -> list[Any]:
+        return list(v) if isinstance(v, list) else []
 
 
 @jasp.step(cache="auto")
@@ -1004,7 +792,7 @@ def ls_binomial_testing(
             jasp.TableColumn(key="bf", label=_bf_header_label(bf_type), type="number"),
         ],
         rows=t_rows,
-        footnotes=make_footnotes(fn_list),
+        footnotes=jasp.make_footnotes(fn_list),
     )
 
     obs_prop = (n_succ / float(n_tot)) if n_tot > 0 else None
@@ -1055,7 +843,7 @@ def ls_binomial_testing(
                 if which == "Prior"
                 else opts.posterior_distribution_plot_conditional_ci_upper
             )
-            ci_bf = parse_formula_num(opts.posterior_distribution_plot_conditional_ci_bf, 1.0, "ciBf")
+            ci_bf = jasp.parse_formula_num(opts.posterior_distribution_plot_conditional_ci_bf, 1.0, "ciBf")
 
             for idx, m in enumerate(models, start=1):
                 lines = []
@@ -1095,7 +883,7 @@ def ls_binomial_testing(
                                     if math.isfinite(yv):
                                         pe_list.append((float(px), yv, pe_type.title()))
                                 pe_pt = pe_list or None
-                report.plot(f"plots{which}_{idx}_{clean_id(m.name)}", f"{which}: {m.name}", plot_overlying_distributions(
+                report.plot(jasp.safe_slug_id(f"plots{which}", m.name, idx), f"{which}: {m.name}", plot_overlying_distributions(
                         lines,
                         spikes,
                         obs_x=obs_prop if show_obs else None,
@@ -1181,7 +969,7 @@ def ls_binomial_testing(
                 if which == "Prior"
                 else opts.posterior_distribution_plot_marginal_ci_upper
             )
-            ci_bf = parse_formula_num(opts.posterior_distribution_plot_marginal_ci_bf, 1.0, "ciBf")
+            ci_bf = jasp.parse_formula_num(opts.posterior_distribution_plot_marginal_ci_bf, 1.0, "ciBf")
 
             pe_pt = (
                 _marginal_param_point_est(s_eff, f_eff, models, weights, gx, gy_m, spikes_m, pe_type)[1]
@@ -1223,7 +1011,7 @@ def ls_binomial_testing(
                     else:
                         lines.append(("Posterior", gx_po, gy_po))
                         lines.append(("Prior", gx_pr, gy_pr))
-                report.plot(f"priorAndPosterior_{idx}_{clean_id(m.name)}", f"Prior & Posterior: {m.name}", plot_overlying_distributions(lines, spikes, obs_x=pp_obs))
+                report.plot(jasp.safe_slug_id("priorAndPosterior", m.name, idx), f"Prior & Posterior: {m.name}", plot_overlying_distributions(lines, spikes, obs_x=pp_obs))
         elif pp_type == "joint":
             for idx, (m, pr_w, po_w) in enumerate(zip(models, priors, posts), start=1):
                 lines = []
@@ -1242,7 +1030,7 @@ def ls_binomial_testing(
                         lines.append(("Posterior", gx_po, gy_po * f_po))
                     if f_pr > 0.0:
                         lines.append(("Prior", gx_pr, gy_pr * f_pr))
-                report.plot(f"priorAndPosterior_{idx}_{clean_id(m.name)}", f"Joint Prior & Posterior: {m.name}", plot_overlying_distributions(lines, spikes, obs_x=pp_obs))
+                report.plot(jasp.safe_slug_id("priorAndPosterior", m.name, idx), f"Joint Prior & Posterior: {m.name}", plot_overlying_distributions(lines, spikes, obs_x=pp_obs))
         else:
             gx_pr, gy_pr_m, sp_pr = _marginal_mixture_param(0, 0, models, priors)
             gx_po, gy_po_m, sp_po = (
@@ -1304,7 +1092,7 @@ def ls_binomial_testing(
                                 (float(px), float(pmf[max(0, min(n_tot, int(round(px))))]), pk.title())
                                 for px in pts
                             ]
-                report.plot(f"priorPredictive_{idx}_{clean_id(m.name)}", f"Prior Predictive: {m.name}", plot_discrete_prediction(
+                report.plot(jasp.safe_slug_id("priorPredictive", m.name, idx), f"Prior Predictive: {m.name}", plot_discrete_prediction(
                         k_grid,
                         pmf,
                         x_label="Predicted number of successes",
@@ -1528,7 +1316,7 @@ def ls_binomial_testing(
                 jasp.TableColumn(key="predictiveEst", label=f"Prediction {plbl}", type="number"),
             ],
             rows=p_rows,
-            footnotes=make_footnotes(
+            footnotes=jasp.make_footnotes(
                 [
                     f"The prediction for {n_future} observation(s) is based on {n_succ} success(es) and {n_fail} failure(s)"
                 ]
@@ -1583,7 +1371,7 @@ def ls_binomial_testing(
                                 (float(px), float(pmf[max(0, min(n_future, int(round(px * d))))]), pk.title())
                                 for px in pts
                             ]
-                report.plot(f"posteriorPrediction_{idx}_{clean_id(m.name)}", f"Posterior Prediction: {m.name}", plot_discrete_prediction(
+                report.plot(jasp.safe_slug_id("posteriorPrediction", m.name, idx), f"Posterior Prediction: {m.name}", plot_discrete_prediction(
                         k_grid,
                         pmf,
                         x_label=x_label,

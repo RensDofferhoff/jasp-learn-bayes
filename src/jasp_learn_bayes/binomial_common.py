@@ -8,44 +8,30 @@ from typing import Any, Literal, Sequence
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel
 from scipy import integrate, optimize, special, stats
 
 import jasp
 
 from ._common import (
-    clean_id,
-    coerce_single_str,
-    coerce_str_list,
     format_fraction_input,
     format_num_short,
     hdi_density,
     hdi_discrete,
     import_jaspbayes,
-    parse_formula_num,
     series_to_factor_labels,
-    unwrap_qml,
 )
 
 
-class BinomialModelSpec(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
-    name: str = ""
+class BinomialModelSpec(jasp.OptionsModel):
+    name: jasp.QmlStr = ""
     type: Literal["beta", "spike"] = "beta"
-    beta_prior_alpha: Any = Field(default="1", alias="betaPriorAlpha")
-    beta_prior_beta: Any = Field(default="1", alias="betaPriorBeta")
-    spike_point: Any = Field(default="0.5", alias="spikePoint")
-    truncation_lower: Any = Field(default="0", alias="truncationLower")
-    truncation_upper: Any = Field(default="1", alias="truncationUpper")
-    prior_weight: Any = Field(default="1", alias="priorWeight")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _unwrap(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        return {k: unwrap_qml(v) for k, v in data.items()}
+    beta_prior_alpha: Any = "1"
+    beta_prior_beta: Any = "1"
+    spike_point: Any = "0.5"
+    truncation_lower: Any = "0"
+    truncation_upper: Any = "1"
+    prior_weight: Any = "1"
 
 
 class ParsedBinomialModel(BaseModel):
@@ -85,12 +71,12 @@ def evaluate_models(
             raise ValueError(f"Please remove duplicates from the {label} names.")
         seen_names.add(name)
 
-        a = parse_formula_num(m.beta_prior_alpha, 1.0, "betaPriorAlpha")
-        b = parse_formula_num(m.beta_prior_beta, 1.0, "betaPriorBeta")
-        sp = parse_formula_num(m.spike_point, 0.5, "spikePoint")
-        lo = parse_formula_num(m.truncation_lower, 0.0, "truncationLower")
-        hi = parse_formula_num(m.truncation_upper, 1.0, "truncationUpper")
-        pw = parse_formula_num(m.prior_weight, 1.0, "priorWeight")
+        a = jasp.parse_formula_num(m.beta_prior_alpha, 1.0, "betaPriorAlpha")
+        b = jasp.parse_formula_num(m.beta_prior_beta, 1.0, "betaPriorBeta")
+        sp = jasp.parse_formula_num(m.spike_point, 0.5, "spikePoint")
+        lo = jasp.parse_formula_num(m.truncation_lower, 0.0, "truncationLower")
+        hi = jasp.parse_formula_num(m.truncation_upper, 1.0, "truncationUpper")
+        pw = jasp.parse_formula_num(m.prior_weight, 1.0, "priorWeight")
 
         if a <= 0.0:
             raise ValueError(f"The parameter 'betaPriorAlpha' for model/hypothesis '{name}' must be positive.")

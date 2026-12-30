@@ -9,24 +9,24 @@ from typing import Any
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, field_validator
 from scipy import special, stats
 
 import jasp
 
-from ._common import hdi_samples, unwrap_qml
+from ._common import hdi_samples
 
 
 def _coerce_players(raw: Any) -> list[list[float]]:
-    v = unwrap_qml(raw)
+    v = jasp.qml.unwrap_qml(raw)
     if v is None:
         return [[1.0, 0.0], [1.0, 0.0]]
     if isinstance(v, list):
         if len(v) == 0:
-            return [[1.0, 0.0], [1.0, 0.0]]
+            return []
         parsed: list[list[float]] = []
         for item in v:
-            item = unwrap_qml(item)
+            item = jasp.qml.unwrap_qml(item)
             if isinstance(item, dict) and "values" in item:
                 vals = item["values"]
                 if isinstance(vals, (list, tuple)) and len(vals) >= 2:
@@ -37,28 +37,17 @@ def _coerce_players(raw: Any) -> list[list[float]]:
     return [[1.0, 0.0], [1.0, 0.0]]
 
 
-class _ProblemOfPointsBaseOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
+class _ProblemOfPointsBaseOptions(jasp.OptionsModel):
     players: list[list[float]] = Field(default_factory=lambda: [[1.0, 0.0], [1.0, 0.0]])
-    points_to_win: int = Field(default=2, alias="pointsToWin")
-    number_of_simulated_games: int = Field(default=500, alias="numberOfSimulatedGames", ge=100)
-    ci: bool = True
-    seed: int = 1
+    points_to_win: jasp.QmlInt = 2
+    number_of_simulated_games: jasp.QmlInt = Field(default=500, ge=100)
+    ci: jasp.QmlBool = True
+    seed: jasp.QmlInt = 1
 
-    @model_validator(mode="before")
+    @field_validator("players", mode="before")
     @classmethod
-    def _coerce(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = dict(data)
-        if "players" in out:
-            raw_p = unwrap_qml(out["players"])
-            if isinstance(raw_p, list) and len(raw_p) == 0:
-                out["players"] = []
-            else:
-                out["players"] = _coerce_players(raw_p)
-        return out
+    def _v_players(cls, v: Any) -> list[list[float]]:
+        return _coerce_players(v)
 
 
 class LSGameOfChanceOptions(_ProblemOfPointsBaseOptions):

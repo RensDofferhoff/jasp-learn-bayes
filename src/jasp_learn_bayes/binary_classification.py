@@ -8,22 +8,17 @@ from typing import Any, Literal, Sequence
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field
 from scipy import optimize, special, stats
 
 import jasp
 import jasp_graphs as jg
 
 from ._common import (
-    coerce_single_str,
     is_valid_color,
-    make_footnotes,
-    normalize_ci_level,
-    parse_formula_num,
     rank_rhat_and_ess,
     series_to_factor_labels,
     series_to_numeric,
-    unwrap_qml,
 )
 
 
@@ -50,12 +45,8 @@ _STAT_META: list[tuple[str, str, str, str]] = [
 _STAT_BY_KEY = {k: (lbl, notat, interp) for k, lbl, notat, interp in _STAT_META}
 
 
-class LSBinaryClassificationOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
-    input_type: Literal["pointEstimates", "uncertainEstimates", "data"] = Field(
-        default="pointEstimates", alias="inputType"
-    )
+class LSBinaryClassificationOptions(jasp.OptionsModel):
+    input_type: Literal["pointEstimates", "uncertainEstimates", "data"] = "pointEstimates"
     # QML RadioButton / Group names for check_qml_options coverage
     point_estimates_rb: Any = Field(default=None, alias="pointEstimates")
     uncertain_estimates_rb: Any = Field(default=None, alias="uncertainEstimates")
@@ -73,135 +64,91 @@ class LSBinaryClassificationOptions(BaseModel):
     specificity: Any = "0.8"
 
     # Beta priors
-    prior_prevalence_alpha: Any = Field(default="1", alias="priorPrevalenceAlpha")
-    prior_prevalence_beta: Any = Field(default="9", alias="priorPrevalenceBeta")
-    prior_sensitivity_alpha: Any = Field(default="8", alias="priorSensitivityAlpha")
-    prior_sensitivity_beta: Any = Field(default="2", alias="priorSensitivityBeta")
-    prior_specificity_alpha: Any = Field(default="8", alias="priorSpecificityAlpha")
-    prior_specificity_beta: Any = Field(default="2", alias="priorSpecificityBeta")
+    prior_prevalence_alpha: Any = "1"
+    prior_prevalence_beta: Any = "9"
+    prior_sensitivity_alpha: Any = "8"
+    prior_sensitivity_beta: Any = "2"
+    prior_specificity_alpha: Any = "8"
+    prior_specificity_beta: Any = "2"
 
     # Data inputs
-    marker: str = ""
-    labels: str = ""
+    marker: jasp.QmlVar = ""
+    labels: jasp.QmlVar = ""
     threshold: Any = "0"
 
     # Uncertain counts
-    true_positive: Any = Field(default=0, alias="truePositive")
-    false_positive: Any = Field(default=0, alias="falsePositive")
-    false_negative: Any = Field(default=0, alias="falseNegative")
-    true_negative: Any = Field(default=0, alias="trueNegative")
+    true_positive: Any = 0
+    false_positive: Any = 0
+    false_negative: Any = 0
+    true_negative: Any = 0
 
     # Unclassified tests
-    positive_tests: int = Field(default=0, alias="positiveTests", ge=0)
-    negative_tests: int = Field(default=0, alias="negativeTests", ge=0)
-    update_prevalence: bool = Field(default=True, alias="updatePrevalence")
-    order_constraint: bool = Field(default=True, alias="orderConstraint")
+    positive_tests: jasp.QmlInt = Field(default=0, ge=0)
+    negative_tests: jasp.QmlInt = Field(default=0, ge=0)
+    update_prevalence: jasp.QmlBool = True
+    order_constraint: jasp.QmlBool = True
 
     # Tables
-    confusion_matrix: bool = Field(default=False, alias="confusionMatrix")
-    confusion_matrix_type: Literal["text", "number", "both"] = Field(
-        default="text", alias="confusionMatrixType"
-    )
-    confusion_matrix_additional_info: bool = Field(
-        default=True, alias="confusionMatrixAdditionalInfo"
-    )
-    statistics: bool = True
-    statistics_additional: bool = Field(default=False, alias="statisticsAdditional")
-    prior_posterior: bool = Field(default=False, alias="priorPosterior")
+    confusion_matrix: jasp.QmlBool = False
+    confusion_matrix_type: Literal["text", "number", "both"] = "text"
+    confusion_matrix_additional_info: jasp.QmlBool = True
+    statistics: jasp.QmlBool = True
+    statistics_additional: jasp.QmlBool = False
+    prior_posterior: jasp.QmlBool = False
 
     # Plots
-    probability_positive_plot: bool = Field(default=False, alias="probabilityPositivePlot")
-    probability_positive_plot_entire_distribution: bool = Field(
-        default=False, alias="probabilityPositivePlotEntireDistribution"
-    )
-    icon_plot: bool = Field(default=False, alias="iconPlot")
-    area_plot: bool = Field(default=False, alias="areaPlot")
-    alluvial_plot: bool = Field(default=False, alias="alluvialPlot")
-    signal_detection_plot: bool = Field(default=False, alias="signalDetectionPlot")
-    roc_plot: bool = Field(default=False, alias="rocPlot")
-    roc_plot_posterior_realizations: bool = Field(
-        default=False, alias="rocPlotPosteriorRealizations"
-    )
-    roc_plot_posterior_realizations_number: int = Field(
-        default=100, alias="rocPlotPosteriorRealizationsNumber", ge=0, le=1000
-    )
-    toc_plot: bool = Field(default=False, alias="tocPlot")
-    pr_plot: bool = Field(default=False, alias="prPlot")
-    pr_plot_posterior_realizations: bool = Field(
-        default=False, alias="prPlotPosteriorRealizations"
-    )
-    pr_plot_posterior_realizations_number: int = Field(
-        default=100, alias="prPlotPosteriorRealizationsNumber", ge=0, le=1000
-    )
-    test_characteristics_plot: bool = Field(default=False, alias="testCharacteristicsPlot")
-    ppv_npv_plot: bool = Field(default=False, alias="ppvNpvPlot")
-    predictive_values_by_prevalence: bool = Field(
-        default=False, alias="predictiveValuesByPrevalence"
-    )
-    estimates_plot: bool = Field(default=False, alias="estimatesPlot")
-    estimates_plot_prevalence: bool = Field(default=True, alias="estimatesPlotPrevalence")
-    estimates_plot_sensitivity: bool = Field(default=True, alias="estimatesPlotSensitivity")
-    estimates_plot_specificity: bool = Field(default=True, alias="estimatesPlotSpecificity")
-    estimates_plot_true_positive: bool = Field(default=False, alias="estimatesPlotTruePositive")
-    estimates_plot_false_positive: bool = Field(default=False, alias="estimatesPlotFalsePositive")
-    estimates_plot_true_negative: bool = Field(default=False, alias="estimatesPlotTrueNegative")
-    estimates_plot_false_negative: bool = Field(default=False, alias="estimatesPlotFalseNegative")
-    estimates_plot_positive_predictive_value: bool = Field(
-        default=False, alias="estimatesPlotPositivePredictiveValue"
-    )
-    estimates_plot_negative_predictive_value: bool = Field(
-        default=False, alias="estimatesPlotNegativePredictiveValue"
-    )
-    estimates_plot_false_discovery_rate: bool = Field(
-        default=False, alias="estimatesPlotFalseDiscoveryRate"
-    )
-    estimates_plot_false_omission_rate: bool = Field(
-        default=False, alias="estimatesPlotFalseOmissionRate"
-    )
-    estimates_plot_false_positive_rate: bool = Field(
-        default=False, alias="estimatesPlotFalsePositiveRate"
-    )
-    estimates_plot_false_negative_rate: bool = Field(
-        default=False, alias="estimatesPlotFalseNegativeRate"
-    )
-    estimates_plot_accuracy: bool = Field(default=False, alias="estimatesPlotAccuracy")
-    plot_estimates_type: Literal["interval", "halfEye"] = Field(
-        default="interval", alias="plotEstimatesType"
-    )
+    probability_positive_plot: jasp.QmlBool = False
+    probability_positive_plot_entire_distribution: jasp.QmlBool = False
+    icon_plot: jasp.QmlBool = False
+    area_plot: jasp.QmlBool = False
+    alluvial_plot: jasp.QmlBool = False
+    signal_detection_plot: jasp.QmlBool = False
+    roc_plot: jasp.QmlBool = False
+    roc_plot_posterior_realizations: jasp.QmlBool = False
+    roc_plot_posterior_realizations_number: jasp.QmlInt = Field(default=100, ge=0, le=1000)
+    toc_plot: jasp.QmlBool = False
+    pr_plot: jasp.QmlBool = False
+    pr_plot_posterior_realizations: jasp.QmlBool = False
+    pr_plot_posterior_realizations_number: jasp.QmlInt = Field(default=100, ge=0, le=1000)
+    test_characteristics_plot: jasp.QmlBool = False
+    ppv_npv_plot: jasp.QmlBool = False
+    predictive_values_by_prevalence: jasp.QmlBool = False
+    estimates_plot: jasp.QmlBool = False
+    estimates_plot_prevalence: jasp.QmlBool = True
+    estimates_plot_sensitivity: jasp.QmlBool = True
+    estimates_plot_specificity: jasp.QmlBool = True
+    estimates_plot_true_positive: jasp.QmlBool = False
+    estimates_plot_false_positive: jasp.QmlBool = False
+    estimates_plot_true_negative: jasp.QmlBool = False
+    estimates_plot_false_negative: jasp.QmlBool = False
+    estimates_plot_positive_predictive_value: jasp.QmlBool = False
+    estimates_plot_negative_predictive_value: jasp.QmlBool = False
+    estimates_plot_false_discovery_rate: jasp.QmlBool = False
+    estimates_plot_false_omission_rate: jasp.QmlBool = False
+    estimates_plot_false_positive_rate: jasp.QmlBool = False
+    estimates_plot_false_negative_rate: jasp.QmlBool = False
+    estimates_plot_accuracy: jasp.QmlBool = False
+    plot_estimates_type: Literal["interval", "halfEye"] = "interval"
 
     # Options
-    introductory_text: bool = Field(default=False, alias="introductoryText")
-    compute_results: bool = Field(default=True, alias="computeResults")
-    color_true_positive: str = Field(default="darkgreen", alias="colorTruePositive")
-    color_false_negative: str = Field(default="red", alias="colorFalseNegative")
-    color_false_positive: str = Field(default="darkorange", alias="colorFalsePositive")
-    color_true_negative: str = Field(default="steelblue", alias="colorTrueNegative")
-    ci: bool = True
-    ci_level: float = Field(default=0.95, alias="ciLevel", gt=0.0, le=1.0)
-    set_seed: bool = Field(default=False, alias="setSeed")
-    seed: int = 1
-    samples: int = Field(default=10000, ge=10)
-    burnin: int = Field(default=500, ge=1)
-    thinning: int = Field(default=1, ge=1)
-    chains: int = Field(default=4, ge=1, le=50)
-    varying_threshold_samples: int = Field(default=1000, alias="varyingThresholdSamples", ge=10)
-    varying_threshold_burnin: int = Field(default=500, alias="varyingThresholdBurnin", ge=1)
-    varying_threshold_thinning: int = Field(default=1, alias="varyingThresholdThinning", ge=1)
-    varying_threshold_chains: int = Field(default=2, alias="varyingThresholdChains", ge=1, le=10)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = dict(data)
-        for k in ("marker", "labels"):
-            if k in out:
-                out[k] = coerce_single_str(out[k])
-        for k in ("ciLevel", "ci_level"):
-            if k in out:
-                out[k] = normalize_ci_level(out[k])
-        return out
+    introductory_text: jasp.QmlBool = False
+    compute_results: jasp.QmlBool = True
+    color_true_positive: jasp.QmlStr = "darkgreen"
+    color_false_negative: jasp.QmlStr = "red"
+    color_false_positive: jasp.QmlStr = "darkorange"
+    color_true_negative: jasp.QmlStr = "steelblue"
+    ci: jasp.QmlBool = True
+    ci_level: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    set_seed: jasp.QmlBool = False
+    seed: jasp.QmlInt = 1
+    samples: jasp.QmlInt = Field(default=10000, ge=10)
+    burnin: jasp.QmlInt = Field(default=500, ge=1)
+    thinning: jasp.QmlInt = Field(default=1, ge=1)
+    chains: jasp.QmlInt = Field(default=4, ge=1, le=50)
+    varying_threshold_samples: jasp.QmlInt = Field(default=1000, ge=10)
+    varying_threshold_burnin: jasp.QmlInt = Field(default=500, ge=1)
+    varying_threshold_thinning: jasp.QmlInt = Field(default=1, ge=1)
+    varying_threshold_chains: jasp.QmlInt = Field(default=2, ge=1, le=10)
 
 
 def _compute_derived_metrics(
@@ -1706,7 +1653,7 @@ def _plot_test_characteristics(
         return _plot_curves_with_ci(
             pl.DataFrame(l_rows),
             pl.DataFrame(r_rows),
-            parse_formula_num(opts.threshold, 0.0, "threshold"),
+            jasp.parse_formula_num(opts.threshold, 0.0, "threshold"),
             [_extract_stat(summary_rows, "sensitivity"), _extract_stat(summary_rows, "specificity")],
             x_label="Test Threshold",
             y_label="Probability",
@@ -1781,7 +1728,7 @@ def _plot_ppv_npv_by_threshold(
         return _plot_curves_with_ci(
             pl.DataFrame(l_rows),
             pl.DataFrame(r_rows),
-            parse_formula_num(opts.threshold, 0.0, "threshold"),
+            jasp.parse_formula_num(opts.threshold, 0.0, "threshold"),
             [_extract_stat(summary_rows, "positivePredictiveValue"), _extract_stat(summary_rows, "negativePredictiveValue")],
             x_label="Test Threshold",
             y_label="Predictive Value",
@@ -2028,12 +1975,12 @@ def ls_binary_classification(
         )
 
     # Validate prior parameters first (matching upstream .bcParseOptions precedence)
-    a_pi0 = parse_formula_num(opts.prior_prevalence_alpha, 1.0, "priorPrevalenceAlpha")
-    b_pi0 = parse_formula_num(opts.prior_prevalence_beta, 9.0, "priorPrevalenceBeta")
-    a_se0 = parse_formula_num(opts.prior_sensitivity_alpha, 8.0, "priorSensitivityAlpha")
-    b_se0 = parse_formula_num(opts.prior_sensitivity_beta, 2.0, "priorSensitivityBeta")
-    a_sp0 = parse_formula_num(opts.prior_specificity_alpha, 8.0, "priorSpecificityAlpha")
-    b_sp0 = parse_formula_num(opts.prior_specificity_beta, 2.0, "priorSpecificityBeta")
+    a_pi0 = jasp.parse_formula_num(opts.prior_prevalence_alpha, 1.0, "priorPrevalenceAlpha")
+    b_pi0 = jasp.parse_formula_num(opts.prior_prevalence_beta, 9.0, "priorPrevalenceBeta")
+    a_se0 = jasp.parse_formula_num(opts.prior_sensitivity_alpha, 8.0, "priorSensitivityAlpha")
+    b_se0 = jasp.parse_formula_num(opts.prior_sensitivity_beta, 2.0, "priorSensitivityBeta")
+    a_sp0 = jasp.parse_formula_num(opts.prior_specificity_alpha, 8.0, "priorSpecificityAlpha")
+    b_sp0 = jasp.parse_formula_num(opts.prior_specificity_beta, 2.0, "priorSpecificityBeta")
 
     if any(v <= 0.0 for v in (a_pi0, b_pi0, a_se0, b_se0, a_sp0, b_sp0)):
         raise ValueError(
@@ -2097,7 +2044,7 @@ def ls_binary_classification(
                 f"Mean of marker in positive condition ({pos_level}) needs to be larger "
                 f"than the mean of marker in negative condition ({neg_level})."
             )
-        th_val = parse_formula_num(opts.threshold, 0.0, "threshold")
+        th_val = jasp.parse_formula_num(opts.threshold, 0.0, "threshold")
         t_arr = m_arr >= th_val
         tp = float(np.sum(c_arr & t_arr))
         fp = float(np.sum((~c_arr) & t_arr))
@@ -2110,16 +2057,16 @@ def ls_binary_classification(
             "threshold": th_val,
         }
     elif opts.input_type == "uncertainEstimates":
-        tp = parse_formula_num(opts.true_positive, 0.0, "truePositive")
-        fp = parse_formula_num(opts.false_positive, 0.0, "falsePositive")
-        fn = parse_formula_num(opts.false_negative, 0.0, "falseNegative")
-        tn = parse_formula_num(opts.true_negative, 0.0, "trueNegative")
+        tp = jasp.parse_formula_num(opts.true_positive, 0.0, "truePositive")
+        fp = jasp.parse_formula_num(opts.false_positive, 0.0, "falsePositive")
+        fn = jasp.parse_formula_num(opts.false_negative, 0.0, "falseNegative")
+        tn = jasp.parse_formula_num(opts.true_negative, 0.0, "trueNegative")
 
     flat_draws: dict[str, np.ndarray] | None = None
     if is_point:
-        prev = parse_formula_num(opts.prevalence, 0.1, "prevalence")
-        sens = parse_formula_num(opts.sensitivity, 0.8, "sensitivity")
-        spec = parse_formula_num(opts.specificity, 0.8, "specificity")
+        prev = jasp.parse_formula_num(opts.prevalence, 0.1, "prevalence")
+        sens = jasp.parse_formula_num(opts.sensitivity, 0.8, "sensitivity")
+        spec = jasp.parse_formula_num(opts.specificity, 0.8, "specificity")
         if not (0.0 < prev < 1.0 and 0.0 < sens < 1.0 and 0.0 < spec < 1.0):
             raise ValueError("Prevalence, Sensitivity, and Specificity must lie strictly in (0, 1).")
         der = _compute_derived_metrics(prev, sens, spec)
@@ -2198,7 +2145,7 @@ def ls_binary_classification(
         fn_stat = (
             []
             if is_point
-            else make_footnotes([f"Parameter estimates are based on {opts.samples * opts.chains} MCMC samples."])
+            else jasp.make_footnotes([f"Parameter estimates are based on {opts.samples * opts.chains} MCMC samples."])
         )
         stat_keys = [c.key for c in cols]
         report.table(
@@ -2318,7 +2265,7 @@ def ls_binary_classification(
                 }
             )
         fn_cm = (
-            make_footnotes([f"Parameter estimates are based on {opts.samples * opts.chains} MCMC samples."])
+            jasp.make_footnotes([f"Parameter estimates are based on {opts.samples * opts.chains} MCMC samples."])
             if (not is_point and cm_type != "text")
             else []
         )

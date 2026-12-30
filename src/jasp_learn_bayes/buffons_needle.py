@@ -8,71 +8,43 @@ from typing import Any
 import altair as alt
 import numpy as np
 import polars as pl
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, Field
 from scipy import stats
 
 import jasp
 
-from ._common import normalize_ci_level
-
 _LINE_DISTANCE = 5.0
 
 
-class _BuffonBaseOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
-    length_to_distance_proportion: int = Field(
-        default=80, alias="lengthToDistanceProportion", ge=1, le=100
-    )
-    number_of_throws: int = Field(default=100, alias="numberOfThrows", ge=1)
-    prior_alpha: float = Field(default=1.0, alias="priorAlpha", ge=0.0)
-    prior_beta: float = Field(default=1.0, alias="priorBeta", ge=0.0)
-    ci_level: float = Field(default=0.95, alias="ciLevel", gt=0.0, le=1.0)
-    prior_posterior_proportion: bool = Field(default=False, alias="priorPosteriorProportion")
-    prior_posterior_proportion_ci: bool = Field(default=False, alias="priorPosteriorProportionCi")
-    prior_posterior_proportion_legend: bool = Field(
-        default=False, alias="priorPosteriorProportionLegend"
-    )
-    prior_posterior_pi: bool = Field(default=True, alias="priorPosteriorPi")
-    prior_posterior_pi_ci: bool = Field(default=False, alias="priorPosteriorPiCi")
-    prior_posterior_pi_legend: bool = Field(default=False, alias="priorPosteriorPiLegend")
-    highlight: bool = False
-    min_val: float = Field(default=3.0, alias="min")
-    max_val: float = Field(default=3.2, alias="max")
-    seed: int = 1
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = dict(data)
-        for k in ("ciLevel", "ci_level"):
-            if k in out:
-                out[k] = normalize_ci_level(out[k])
-        return out
+class _BuffonBaseOptions(jasp.OptionsModel):
+    length_to_distance_proportion: jasp.QmlInt = Field(default=80, ge=1, le=100)
+    number_of_throws: jasp.QmlInt = Field(default=100, ge=1)
+    prior_alpha: jasp.QmlFloat = Field(default=1.0, ge=0.0)
+    prior_beta: jasp.QmlFloat = Field(default=1.0, ge=0.0)
+    ci_level: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    prior_posterior_proportion: jasp.QmlBool = False
+    prior_posterior_proportion_ci: jasp.QmlBool = False
+    prior_posterior_proportion_legend: jasp.QmlBool = False
+    prior_posterior_pi: jasp.QmlBool = True
+    prior_posterior_pi_ci: jasp.QmlBool = False
+    prior_posterior_pi_legend: jasp.QmlBool = False
+    highlight: jasp.QmlBool = False
+    min_val: jasp.QmlFloat = Field(default=3.0, alias="min")
+    max_val: jasp.QmlFloat = Field(default=3.2, alias="max")
+    seed: jasp.QmlInt = 1
 
 
 class LSBuffonsNeedleSimulationOptions(_BuffonBaseOptions):
-    needle_plot: bool = Field(default=True, alias="needlePlot")
-    needle_plot_crossing_needles_colored: bool = Field(
-        default=False, alias="needlePlotCrossingNeedlesColored"
+    # Upstream test-lsbuffonsneedlesimulation.R uses `showNeedlePlot`
+    needle_plot: jasp.QmlBool = Field(
+        default=True,
+        validation_alias=AliasChoices("needlePlot", "needle_plot", "showNeedlePlot"),
     )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_sim(cls, data: Any) -> Any:
-        if not isinstance(data, dict):
-            return data
-        out = dict(data)
-        # Upstream test-lsbuffonsneedlesimulation.R uses `showNeedlePlot`
-        if "showNeedlePlot" in out and "needlePlot" not in out:
-            out["needlePlot"] = out["showNeedlePlot"]
-        return out
+    needle_plot_crossing_needles_colored: jasp.QmlBool = False
 
 
 class LSBuffonsNeedleManipulationOptions(_BuffonBaseOptions):
-    number_of_crosses: int = Field(default=50, alias="numberOfCrosses", ge=0)
+    number_of_crosses: jasp.QmlInt = Field(default=50, ge=0)
 
 
 @jasp.step(cache="always")

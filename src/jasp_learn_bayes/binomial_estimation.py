@@ -6,20 +6,11 @@ import math
 from typing import Any, Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 import jasp
 
-from ._common import (
-    clean_id,
-    coerce_single_str,
-    coerce_str_list,
-    format_num_short,
-    make_footnotes,
-    normalize_ci_level,
-    parse_formula_num,
-    unwrap_qml,
-)
+from ._common import format_num_short
 from .binomial_common import (
     BinomialModelSpec,
     ParsedBinomialModel,
@@ -47,222 +38,103 @@ ParamCiType = Literal["central", "HPD", "custom", "support"]
 PredCiType = Literal["central", "HPD", "custom"]
 
 
-class LSBinomialEstimationOptions(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, extra="ignore")
-
-    introductory_text: bool = Field(default=False, alias="introductoryText")
-    color_palette: str = Field(default="colorblind", alias="colorPalette")
+class LSBinomialEstimationOptions(jasp.OptionsModel):
+    introductory_text: jasp.QmlBool = False
+    color_palette: jasp.QmlStr = "colorblind"
 
     # Data input (`LSbinomialdatainput.qml`)
-    data_input_type: Literal["variable", "counts", "sequence"] = Field(
-        default="counts", alias="dataInputType"
-    )
-    data_counts_successes: int = Field(default=0, alias="dataCountsSuccesses", ge=0)
-    data_counts_failures: int = Field(default=0, alias="dataCountsFailures", ge=0)
-    data_sequence_sequence_of_observations: str = Field(
-        default="", alias="dataSequenceSequenceOfObservations"
-    )
-    data_sequence_successes: list[str] = Field(default_factory=list, alias="dataSequenceSuccesses")
-    data_sequence_failures: list[str] = Field(default_factory=list, alias="dataSequenceFailures")
-    data_variable_selected: str = Field(default="", alias="dataVariableSelected")
-    data_variable_successes: list[str] = Field(default_factory=list, alias="dataVariableSuccesses")
-    data_variable_failures: list[str] = Field(default_factory=list, alias="dataVariableFailures")
-    data_summary: bool = Field(default=True, alias="dataSummary")
+    data_input_type: Literal["variable", "counts", "sequence"] = "counts"
+    data_counts_successes: jasp.QmlInt = Field(default=0, ge=0)
+    data_counts_failures: jasp.QmlInt = Field(default=0, ge=0)
+    data_sequence_sequence_of_observations: jasp.QmlStr = ""
+    data_sequence_successes: jasp.QmlVars = Field(default_factory=list)
+    data_sequence_failures: jasp.QmlVars = Field(default_factory=list)
+    data_variable_selected: jasp.QmlVar = ""
+    data_variable_successes: jasp.QmlVars = Field(default_factory=list)
+    data_variable_failures: jasp.QmlVars = Field(default_factory=list)
+    data_summary: jasp.QmlBool = True
 
     # Models (`ComponentsList` + QML template fields)
     models: list[BinomialModelSpec] = Field(default_factory=list)
     name: Any = None
     type: Any = None
-    beta_prior_alpha: Any = Field(default=None, alias="betaPriorAlpha")
-    beta_prior_beta: Any = Field(default=None, alias="betaPriorBeta")
-    spike_point: Any = Field(default=None, alias="spikePoint")
-    truncation_lower: Any = Field(default=None, alias="truncationLower")
-    truncation_upper: Any = Field(default=None, alias="truncationUpper")
+    beta_prior_alpha: Any = None
+    beta_prior_beta: Any = None
+    spike_point: Any = None
+    truncation_lower: Any = None
+    truncation_upper: Any = None
 
     # Prior & Posterior (`LSestimationpriorandposterior.qml`)
-    prior_and_posterior_point_estimate: PointEstType = Field(
-        default="mean", alias="priorAndPosteriorPointEstimate"
-    )
-    prior_distribution_plot: bool = Field(default=False, alias="priorDistributionPlot")
-    prior_distribution_plot_type: Literal["overlying", "stacked", "individual"] = Field(
-        default="overlying", alias="priorDistributionPlotType"
-    )
-    prior_distribution_plot_individual_point_estimate: bool = Field(
-        default=False, alias="priorDistributionPlotIndividualPointEstimate"
-    )
-    prior_distribution_plot_individual_point_estimate_type: PointEstType = Field(
-        default="mean", alias="priorDistributionPlotIndividualPointEstimateType"
-    )
-    prior_distribution_plot_individual_ci: bool = Field(
-        default=False, alias="priorDistributionPlotIndividualCi"
-    )
-    prior_distribution_plot_individual_ci_type: Literal["central", "HPD", "custom"] = Field(
-        default="central", alias="priorDistributionPlotIndividualCiType"
-    )
-    prior_distribution_plot_individual_ci_mass: float = Field(
-        default=0.95, alias="priorDistributionPlotIndividualCiMass", gt=0.0, le=1.0
-    )
-    prior_distribution_plot_individual_ci_lower: float = Field(
-        default=0.25, alias="priorDistributionPlotIndividualCiLower"
-    )
-    prior_distribution_plot_individual_ci_upper: float = Field(
-        default=0.75, alias="priorDistributionPlotIndividualCiUpper"
-    )
+    prior_and_posterior_point_estimate: PointEstType = "mean"
+    prior_distribution_plot: jasp.QmlBool = False
+    prior_distribution_plot_type: Literal["overlying", "stacked", "individual"] = "overlying"
+    prior_distribution_plot_individual_point_estimate: jasp.QmlBool = False
+    prior_distribution_plot_individual_point_estimate_type: PointEstType = "mean"
+    prior_distribution_plot_individual_ci: jasp.QmlBool = False
+    prior_distribution_plot_individual_ci_type: Literal["central", "HPD", "custom"] = "central"
+    prior_distribution_plot_individual_ci_mass: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    prior_distribution_plot_individual_ci_lower: jasp.QmlFloat = 0.25
+    prior_distribution_plot_individual_ci_upper: jasp.QmlFloat = 0.75
 
-    posterior_distribution_plot: bool = Field(default=False, alias="posteriorDistributionPlot")
-    posterior_distribution_plot_type: Literal["overlying", "stacked", "individual"] = Field(
-        default="overlying", alias="posteriorDistributionPlotType"
-    )
-    posterior_distribution_plot_individual_point_estimate: bool = Field(
-        default=False, alias="posteriorDistributionPlotIndividualPointEstimate"
-    )
-    posterior_distribution_plot_individual_point_estimate_type: PointEstType = Field(
-        default="mean", alias="posteriorDistributionPlotIndividualPointEstimateType"
-    )
-    posterior_distribution_plot_individual_ci: bool = Field(
-        default=False, alias="posteriorDistributionPlotIndividualCi"
-    )
-    posterior_distribution_plot_individual_ci_type: ParamCiType = Field(
-        default="central", alias="posteriorDistributionPlotIndividualCiType"
-    )
-    posterior_distribution_plot_individual_ci_mass: float = Field(
-        default=0.95, alias="posteriorDistributionPlotIndividualCiMass", gt=0.0, le=1.0
-    )
-    posterior_distribution_plot_individual_ci_lower: float = Field(
-        default=0.25, alias="posteriorDistributionPlotIndividualCiLower"
-    )
-    posterior_distribution_plot_individual_ci_upper: float = Field(
-        default=0.75, alias="posteriorDistributionPlotIndividualCiUpper"
-    )
-    posterior_distribution_plot_individual_ci_bf: Any = Field(
-        default="1", alias="posteriorDistributionPlotIndividualCiBf"
-    )
-    posterior_distribution_plo_prior_distribution: bool = Field(
-        default=False, alias="posteriorDistributionPloPriorDistribution"
-    )
-    posterior_distribution_plot_observed_proportion: bool = Field(
-        default=False, alias="posteriorDistributionPlotObservedProportion"
-    )
+    posterior_distribution_plot: jasp.QmlBool = False
+    posterior_distribution_plot_type: Literal["overlying", "stacked", "individual"] = "overlying"
+    posterior_distribution_plot_individual_point_estimate: jasp.QmlBool = False
+    posterior_distribution_plot_individual_point_estimate_type: PointEstType = "mean"
+    posterior_distribution_plot_individual_ci: jasp.QmlBool = False
+    posterior_distribution_plot_individual_ci_type: ParamCiType = "central"
+    posterior_distribution_plot_individual_ci_mass: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    posterior_distribution_plot_individual_ci_lower: jasp.QmlFloat = 0.25
+    posterior_distribution_plot_individual_ci_upper: jasp.QmlFloat = 0.75
+    posterior_distribution_plot_individual_ci_bf: Any = "1"
+    posterior_distribution_plo_prior_distribution: jasp.QmlBool = False
+    posterior_distribution_plot_observed_proportion: jasp.QmlBool = False
 
     # Sequential analysis (`LSestimationsequential.qml`)
-    sequential_analysis_point_estimate_plot: bool = Field(
-        default=False, alias="sequentialAnalysisPointEstimatePlot"
-    )
-    sequential_analysis_point_estimate_plot_type: PointEstType = Field(
-        default="mean", alias="sequentialAnalysisPointEstimatePlotType"
-    )
-    sequential_analysis_point_estimate_plot_ci: bool = Field(
-        default=False, alias="sequentialAnalysisPointEstimatePlotCi"
-    )
-    sequential_analysis_point_estimate_plot_ci_type: Literal["central", "HPD", "support"] = Field(
-        default="central", alias="sequentialAnalysisPointEstimatePlotCiType"
-    )
-    sequential_analysis_point_estimate_plot_ci_mass: float = Field(
-        default=0.95, alias="sequentialAnalysisPointEstimatePlotCiMass", gt=0.0, le=1.0
-    )
-    sequential_analysis_point_estimate_plot_ci_bf: Any = Field(
-        default="1", alias="sequentialAnalysisPointEstimatePlotCiBf"
-    )
-    sequential_analysis_point_estimate_plot_updating_table: bool = Field(
-        default=False, alias="sequentialAnalysisPointEstimatePlotUpdatingTable"
-    )
-    sequential_analysis_interval_estimate_plot: bool = Field(
-        default=False, alias="sequentialAnalysisIntervalEstimatePlot"
-    )
-    sequential_analysis_interval_estimate_plot_lower: float = Field(
-        default=0.25, alias="sequentialAnalysisIntervalEstimatePlotLower"
-    )
-    sequential_analysis_interval_estimate_plot_upper: float = Field(
-        default=0.75, alias="sequentialAnalysisIntervalEstimatePlotUpper"
-    )
-    sequential_analysis_interval_estimate_plot_type: Literal["overlying", "stacked"] = Field(
-        default="overlying", alias="sequentialAnalysisIntervalEstimatePlotType"
-    )
-    sequential_analysis_interval_estimate_plot_updating_table: bool = Field(
-        default=False, alias="sequentialAnalysisIntervalEstimatePlotUpdatingTable"
-    )
-    sequential_analysis_stacked_distributions_plot: bool = Field(
-        default=False, alias="sequentialAnalysisStackedDistributionsPlot"
-    )
-    sequential_analysis_posterior_updating_table: bool = Field(
-        default=False, alias="sequentialAnalysisPosteriorUpdatingTable"
-    )
+    sequential_analysis_point_estimate_plot: jasp.QmlBool = False
+    sequential_analysis_point_estimate_plot_type: PointEstType = "mean"
+    sequential_analysis_point_estimate_plot_ci: jasp.QmlBool = False
+    sequential_analysis_point_estimate_plot_ci_type: Literal["central", "HPD", "support"] = "central"
+    sequential_analysis_point_estimate_plot_ci_mass: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    sequential_analysis_point_estimate_plot_ci_bf: Any = "1"
+    sequential_analysis_point_estimate_plot_updating_table: jasp.QmlBool = False
+    sequential_analysis_interval_estimate_plot: jasp.QmlBool = False
+    sequential_analysis_interval_estimate_plot_lower: jasp.QmlFloat = 0.25
+    sequential_analysis_interval_estimate_plot_upper: jasp.QmlFloat = 0.75
+    sequential_analysis_interval_estimate_plot_type: Literal["overlying", "stacked"] = "overlying"
+    sequential_analysis_interval_estimate_plot_updating_table: jasp.QmlBool = False
+    sequential_analysis_stacked_distributions_plot: jasp.QmlBool = False
+    sequential_analysis_posterior_updating_table: jasp.QmlBool = False
 
     # Posterior prediction (`LSestimationpredictions.qml`)
-    posterior_prediction_number_of_future_trials: int = Field(
-        default=10, alias="posteriorPredictionNumberOfFutureTrials", ge=1
-    )
-    posterior_prediction_summary_table: bool = Field(
-        default=False, alias="posteriorPredictionSummaryTable"
-    )
-    posterior_prediction_summary_table_point_estimate: PointEstType = Field(
-        default="mean", alias="posteriorPredictionSummaryTablePointEstimate"
-    )
-    posterior_prediction_distribution_plot: bool = Field(
-        default=False, alias="posteriorPredictionDistributionPlot"
-    )
-    posterior_prediction_distribution_plot_type: Literal["overlying", "stacked", "individual"] = Field(
-        default="overlying", alias="posteriorPredictionDistributionPlotType"
-    )
-    posterior_prediction_distribution_plot_individual_point_estimate: bool = Field(
-        default=False, alias="posteriorPredictionDistributionPlotIndividualPointEstimate"
-    )
-    posterior_prediction_distribution_plot_individual_point_estimate_type: PointEstType = Field(
-        default="mean", alias="posteriorPredictionDistributionPlotIndividualPointEstimateType"
-    )
-    posterior_prediction_distribution_plot_individual_ci: bool = Field(
-        default=False, alias="posteriorPredictionDistributionPlotIndividualCi"
-    )
-    posterior_prediction_distribution_plot_individual_ci_type: PredCiType = Field(
-        default="central", alias="posteriorPredictionDistributionPlotIndividualCiType"
-    )
-    posterior_prediction_distribution_plot_individual_ci_mass: float = Field(
-        default=0.95, alias="posteriorPredictionDistributionPlotIndividualCiMass", gt=0.0, le=1.0
-    )
-    posterior_prediction_distribution_plot_individual_ci_lower: float = Field(
-        default=0.0, alias="posteriorPredictionDistributionPlotIndividualCiLower"
-    )
-    posterior_prediction_distribution_plot_individual_ci_upper: float = Field(
-        default=1.0, alias="posteriorPredictionDistributionPlotIndividualCiUpper"
-    )
-    posterior_prediction_distribution_plot_as_sample_proportion: bool = Field(
-        default=False, alias="posteriorPredictionDistributionPlotAsSampleProportion"
-    )
-    posterior_prediction_distribution_plot_predictions_table: bool = Field(
-        default=False, alias="posteriorPredictionDistributionPlotPredictionsTable"
-    )
+    posterior_prediction_number_of_future_trials: jasp.QmlInt = Field(default=10, ge=1)
+    posterior_prediction_summary_table: jasp.QmlBool = False
+    posterior_prediction_summary_table_point_estimate: PointEstType = "mean"
+    posterior_prediction_distribution_plot: jasp.QmlBool = False
+    posterior_prediction_distribution_plot_type: Literal["overlying", "stacked", "individual"] = "overlying"
+    posterior_prediction_distribution_plot_individual_point_estimate: jasp.QmlBool = False
+    posterior_prediction_distribution_plot_individual_point_estimate_type: PointEstType = "mean"
+    posterior_prediction_distribution_plot_individual_ci: jasp.QmlBool = False
+    posterior_prediction_distribution_plot_individual_ci_type: PredCiType = "central"
+    posterior_prediction_distribution_plot_individual_ci_mass: jasp.QmlProportion = Field(default=0.95, gt=0.0, le=1.0)
+    posterior_prediction_distribution_plot_individual_ci_lower: jasp.QmlFloat = 0.0
+    posterior_prediction_distribution_plot_individual_ci_upper: jasp.QmlFloat = 1.0
+    posterior_prediction_distribution_plot_as_sample_proportion: jasp.QmlBool = False
+    posterior_prediction_distribution_plot_predictions_table: jasp.QmlBool = False
 
     @model_validator(mode="before")
     @classmethod
-    def _coerce(cls, data: Any) -> Any:
+    def _infer_variable_input_type(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
-        out = dict(data)
-        if "dataVariableSelected" in out:
-            out["dataVariableSelected"] = coerce_single_str(out["dataVariableSelected"])
-        if "dataInputType" not in out and "data_input_type" not in out:
-            if out.get("dataVariableSelected"):
-                out["dataInputType"] = "variable"
-        for list_k in (
-            "dataVariableSuccesses",
-            "dataVariableFailures",
-            "dataSequenceSuccesses",
-            "dataSequenceFailures",
-        ):
-            if list_k in out:
-                out[list_k] = coerce_str_list(out[list_k])
-        for ci_k in (
-            "priorDistributionPlotIndividualCiMass",
-            "posteriorDistributionPlotIndividualCiMass",
-            "sequentialAnalysisPointEstimatePlotCiMass",
-            "posteriorPredictionDistributionPlotIndividualCiMass",
-        ):
-            if ci_k in out:
-                out[ci_k] = normalize_ci_level(out[ci_k])
-        if "models" in out:
-            raw_m = unwrap_qml(out["models"])
-            out["models"] = list(raw_m) if isinstance(raw_m, list) else []
-        return out
+        if "dataInputType" not in data and "data_input_type" not in data:
+            if data.get("dataVariableSelected") or data.get("data_variable_selected"):
+                return {**data, "data_input_type": "variable"}
+        return data
+
+    @field_validator("models", mode="before")
+    @classmethod
+    def _coerce_models(cls, v: Any) -> list[Any]:
+        return list(v) if isinstance(v, list) else []
 
 
 @jasp.step(cache="auto")
@@ -481,7 +353,7 @@ def ls_binomial_estimation(
             jasp.TableColumn(key="posteriorEst", label=f"Posterior {est_lbl}", type="number"),
         ],
         rows=est_rows,
-        footnotes=make_footnotes(footnotes),
+        footnotes=jasp.make_footnotes(footnotes),
     )
 
     # 2. Prior & Posterior Parameter Plots
@@ -552,7 +424,7 @@ def ls_binomial_estimation(
                 if which == "Prior"
                 else opts.posterior_distribution_plot_individual_ci_upper
             )
-            ci_bf = parse_formula_num(opts.posterior_distribution_plot_individual_ci_bf, 1.0, "ciBf")
+            ci_bf = jasp.parse_formula_num(opts.posterior_distribution_plot_individual_ci_bf, 1.0, "ciBf")
 
             for idx, m in enumerate(models, start=1):
                 lines = []
@@ -581,7 +453,7 @@ def ls_binomial_estimation(
                 show_leg = which == "Posterior" and (
                     opts.posterior_distribution_plo_prior_distribution or show_obs
                 )
-                report.plot(f"plots{which}_{idx}_{clean_id(m.name)}", f"{which}: {m.name}", plot_overlying_distributions(
+                report.plot(jasp.safe_slug_id(f"plots{which}", m.name, idx), f"{which}: {m.name}", plot_overlying_distributions(
                         lines,
                         spikes,
                         obs_x=obs_prop if show_obs else None,
@@ -598,7 +470,7 @@ def ls_binomial_estimation(
             or opts.sequential_analysis_interval_estimate_plot
         )
         if need_seq:
-            seq_bf = parse_formula_num(opts.sequential_analysis_point_estimate_plot_ci_bf, 1.0, "ciBf")
+            seq_bf = jasp.parse_formula_num(opts.sequential_analysis_point_estimate_plot_ci_bf, 1.0, "ciBf")
             seq_res = _compute_sequential_estimation_step(
                 y_seq,
                 models_dump,
@@ -702,7 +574,7 @@ def ls_binomial_estimation(
                             else:
                                 gx, gy = beta_density_grid(cs, cf, m, which="Posterior")
                                 items.append((str(it), "beta", (gx, gy)))
-                        report.plot(f"sequentialAnalysisIntervalEstimatePlot_{idx}_{clean_id(m.name)}", f"Sequential Interval Stacked: {m.name}", plot_stacked_distributions(
+                        report.plot(jasp.safe_slug_id("sequentialAnalysisIntervalEstimatePlot", m.name, idx), f"Sequential Interval Stacked: {m.name}", plot_stacked_distributions(
                                 items,
                                 highlight_ci=(
                                     opts.sequential_analysis_interval_estimate_plot_lower,
@@ -748,7 +620,7 @@ def ls_binomial_estimation(
                     else:
                         gx, gy = beta_density_grid(cs, cf, m, which="Posterior")
                         items.append((str(it), "beta", (gx, gy)))
-                report.plot(f"plotsIterativeStacked_{idx}_{clean_id(m.name)}", f"Sequential Stacked Distributions: {m.name}", plot_stacked_distributions(items))
+                report.plot(jasp.safe_slug_id("plotsIterativeStacked", m.name, idx), f"Sequential Stacked Distributions: {m.name}", plot_stacked_distributions(items))
 
         if opts.sequential_analysis_posterior_updating_table:
             upd_rows: list[dict[str, Any]] = []
@@ -807,7 +679,7 @@ def ls_binomial_estimation(
                 jasp.TableColumn(key="predictiveSD", label="Prediction std. deviation", type="number"),
             ],
             rows=p_rows,
-            footnotes=make_footnotes(
+            footnotes=jasp.make_footnotes(
                 [
                     f"The prediction for {n_future} {'observation' if n_future == 1 else 'observations'} "
                     f"is based on {n_succ} {'success' if n_succ == 1 else 'successes'} "
@@ -873,7 +745,7 @@ def ls_binomial_estimation(
                                 (float(xv), float(pmf[max(0, min(n_future, int(round(xv * d))))]), pe_k.title())
                                 for xv in pts
                             ]
-                report.plot(f"posteriorPredictionDistributionPlot_{idx}_{clean_id(m.name)}", f"Posterior Prediction: {m.name}", plot_discrete_prediction(
+                report.plot(jasp.safe_slug_id("posteriorPredictionDistributionPlot", m.name, idx), f"Posterior Prediction: {m.name}", plot_discrete_prediction(
                         k_grid,
                         pmf,
                         x_label=x_label,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import fractions
 import math
 import re
-from typing import Any, Sequence
+from typing import Any
 
 import numpy as np
 import polars as pl
@@ -14,7 +14,6 @@ from scipy import stats
 import jasp
 import jasp_bayes as jbayes
 
-_CLEAN_ID_RE = re.compile(r"[^A-Za-z0-9_\-]+")
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 
 # Standard CSS3 / X11 / R named colors (lowercase, no spaces)
@@ -67,79 +66,8 @@ def is_valid_color(color: str) -> bool:
     return False
 
 
-def unwrap_qml(val: Any) -> Any:
-    """Unwrap JASP QML payload dictionaries like `{'value': ..., 'types': ...}`."""
-    if isinstance(val, dict) and "value" in val and (
-        "types" in val or "optionKey" in val or len(val) <= 3
-    ):
-        return val["value"]
-    return val
-
-
-def coerce_str_list(val: Any) -> list[str]:
-    v = unwrap_qml(val)
-    if v is None:
-        return []
-    if isinstance(v, str):
-        return [v] if v else []
-    if isinstance(v, (list, tuple)):
-        out: list[str] = []
-        for item in v:
-            u = unwrap_qml(item)
-            if u is not None:
-                s = str(u)
-                if s:
-                    out.append(s)
-        return out
-    return []
-
-
-def coerce_single_str(val: Any) -> str:
-    v = unwrap_qml(val)
-    if v is None:
-        return ""
-    if isinstance(v, (list, tuple)):
-        return str(unwrap_qml(v[0])) if v else ""
-    return str(v)
-
-
-def normalize_ci_level(val: Any, default: float = 0.95) -> float:
-    v = unwrap_qml(val)
-    if v is None:
-        return default
-    if isinstance(v, bool):
-        return default
-    if isinstance(v, (int, float)):
-        fv = float(v)
-        if 1.0 < fv <= 100.0:
-            return fv / 100.0
-        return fv
-    try:
-        fv = float(str(v).strip())
-        if 1.0 < fv <= 100.0:
-            return fv / 100.0
-        return fv
-    except ValueError:
-        return default
-
-
-def clean_id(text: str) -> str:
-    out = _CLEAN_ID_RE.sub("_", str(text)).strip("_")
-    return out if out else "item"
-
-
-def make_footnotes(texts: Sequence[str | None]) -> list[jasp.Footnote]:
-    clean = [str(t).strip() for t in texts if t is not None and str(t).strip()]
-    return [jasp.Footnote(id=f"fn{i}", text=t) for i, t in enumerate(clean, start=1)]
-
-
-def parse_formula_num(val: Any, default: float = float("nan"), name: str = "value") -> float:
-    """Safely parse a numeric or QML FormulaField expression via `jasp.parse_formula_num`."""
-    return jasp.parse_formula_num(val, default=default, name=name)
-
-
 def is_plain_numeric_str(val: Any) -> bool:
-    v = unwrap_qml(val)
+    v = jasp.qml.unwrap_qml(val)
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return True
     if isinstance(v, str):
