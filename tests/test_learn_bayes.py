@@ -958,3 +958,57 @@ def test_layer3_d11_encoding_and_all_plot_modes() -> None:
         )
         jt.assert_valid_document(r_tst_p.document)
         jt.assert_no_leaked_tokens(r_tst_p.document)
+
+
+@pytest.mark.parametrize(
+    ("bf_type", "expected_label"),
+    [
+        ("BF10", "BF\u2081\u2080"),
+        ("BF01", "BF\u2080\u2081"),
+        ("LogBF10", "log(BF\u2081\u2080)"),
+    ],
+)
+def test_regression_binomial_testing_sequential_bf_header(bf_type: str, expected_label: str) -> None:
+    """Regression: sequential BF plot must use `jbayes.bf_header` (not removed `_bf_header_label`)."""
+    df = pl.DataFrame(
+        {
+            "rating_five": [
+                "1", "3", "2", "4", "1", "5", "2", "3", "4", "1",
+                "2", "3", "1", "4", "2", "3", "5", "1", "4", "2",
+            ]
+        }
+    )
+    models = [
+        {"name": "H0 Spike", "priorWeight": "1", "type": "spike", "spikePoint": "0.5"},
+        {
+            "name": "H1 Uniform",
+            "priorWeight": "2",
+            "type": "beta",
+            "betaPriorAlpha": "1",
+            "betaPriorBeta": "1",
+            "truncationLower": 0.0,
+            "truncationUpper": 1.0,
+        },
+    ]
+    res = jt.run(
+        ls_binomial_testing,
+        df,
+        {
+            "dataInputType": "variable",
+            "dataVariableSelected": "rating_five",
+            "dataVariableSuccesses": ["1", "2"],
+            "dataVariableFailures": ["3", "4"],
+            "models": models,
+            "sequentialAnalysisPredictivePerformancePlot": True,
+            "sequentialAnalysisPredictivePerformancePlotType": "BF",
+            "sequentialAnalysisPredictivePerformancePlotBfComparison": "inclusion",
+            "sequentialAnalysisPredictivePerformancePlotBfType": bf_type,
+            "sequentialAnalysisPredictivePerformancePlotUpdatingTable": True,
+        },
+    )
+    assert res.document.status == "complete"
+    jt.assert_valid_document(res.document)
+    assert "sequentialAnalysisPredictivePerformancePlot" in res.node_ids
+    assert "tableIterative" in res.node_ids
+    seq_plot = next(n for n in res.document.nodes if n.id == "sequentialAnalysisPredictivePerformancePlot")
+    assert expected_label in json.dumps(seq_plot.spec, ensure_ascii=False)

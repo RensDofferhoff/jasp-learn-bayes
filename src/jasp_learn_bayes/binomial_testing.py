@@ -1235,7 +1235,7 @@ def ls_binomial_testing(
             seq_res = {"plot_rows": plot_rows, "table_rows": table_rows}
             if seq_res["plot_rows"]:
                 y_lbl = (
-                    _bf_header_label(opts.sequential_analysis_predictive_performance_plot_bf_type)
+                    jbayes.bf_header(opts.sequential_analysis_predictive_performance_plot_bf_type)
                     if seq_t == "BF"
                     else f"{seq_t.title()} probability"
                 )
