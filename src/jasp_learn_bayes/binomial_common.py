@@ -1018,18 +1018,76 @@ def plot_overlying_distributions(
 ) -> alt.LayerChart:
     """Plot overlying continuous densities and/or discrete spikes with optional CI and point estimate."""
     pe_rows = _normalize_point_ests(point_est)
+    has_lines = any(len(y) > 0 for _, _, y in lines)
+    has_spikes = len(spikes) > 0
+    dual_axis = has_lines and has_spikes
+
     max_y_line = max((float(np.nanmax(y)) for _, _, y in lines if len(y) > 0), default=0.0)
-    spike_scale = max_y_line if max_y_line > 0.0 else 1.0
-    max_y_spike = max((float(h) * spike_scale for _, _, h in spikes), default=0.0)
-    max_y = max(max_y_line, max_y_spike, 1e-6)
+    max_raw_spike = max((float(h) for _, _, h in spikes), default=0.0)
     has_annot = bool(ci_intervals or pe_rows or ci_label)
-    y_top = max_y * (1.28 if has_annot else 1.08)
+
+    if dual_axis:
+        max_y = max(max_y_line, 1e-6)
+        y_top = max_y * (1.28 if has_annot else 1.08)
+        max_prob = max(max_raw_spike, 1e-6)
+        y_top_prob = max_prob * (1.28 if has_annot else 1.12)
+    else:
+        max_y = max(max_y_line if has_lines else max_raw_spike, 1e-6)
+        y_top = max_y * (1.28 if has_annot else 1.08)
+        y_top_prob = y_top
 
     x_enc = alt.X("x:Q", title=x_label, scale=alt.Scale(domain=list(x_domain)))
-    y_enc = alt.Y("y:Q", title=y_label, scale=alt.Scale(domain=[0.0, y_top]))
-    legend_obj = alt.Legend(title=None) if show_legend else None
+    y_title_left = "Probability" if (not has_lines and has_spikes and y_label == "Density") else y_label
+    y_enc = alt.Y(
+        "y:Q",
+        title=y_title_left,
+        scale=alt.Scale(domain=[0.0, y_top]),
+        axis=alt.Axis(orient="left") if dual_axis else alt.Axis(),
+    )
+    y_prob_enc = (
+        alt.Y(
+            "y:Q",
+            title="Probability",
+            scale=alt.Scale(domain=[0.0, y_top_prob], nice=True),
+            axis=alt.Axis(orient="right", grid=False),
+        )
+        if dual_axis
+        else y_enc
+    )
 
-    layers: list[alt.Chart] = []
+    all_groups: list[str] = []
+    for gname, _, _ in lines:
+        if gname not in all_groups:
+            all_groups.append(gname)
+    for gname, _, _ in spikes:
+        if gname not in all_groups:
+            all_groups.append(gname)
+
+    dash_prior = ("Prior" in all_groups) and ("Posterior" in all_groups)
+    legend_obj = alt.Legend(title=None) if show_legend else None
+    color_enc = alt.Color(
+        "group:N",
+        title=None,
+        sort=all_groups if all_groups else None,
+        legend=legend_obj,
+    )
+    dash_enc = (
+        alt.StrokeDash(
+            "group:N",
+            title=None,
+            sort=all_groups,
+            scale=alt.Scale(
+                domain=all_groups,
+                range=[[6, 4] if g == "Prior" else [1, 0] for g in all_groups],
+            ),
+            legend=legend_obj,
+        )
+        if dash_prior
+        else None
+    )
+
+    dens_layers: list[alt.Chart] = []
+    spike_layers: list[alt.Chart] = []
 
     if ci_intervals and lines:
         # Shade under the first (or marginal) curve within CI intervals, interpolating exact boundaries (PR #330).
@@ -1047,7 +1105,7 @@ def plot_overlying_distributions(
                 sx = np.concatenate([[c_lo], gx_f[m], [c_hi]])
                 sy = np.concatenate([[float(y_ends[0])], gy_f[m], [float(y_ends[1])]])
                 shade_df = pl.DataFrame({"x": sx.tolist(), "y": sy.tolist(), "y0": [0.0] * len(sx)})
-                layers.append(
+                dens_layers.append(
                     alt.Chart(shade_df)
                     .mark_area(opacity=0.28, clip=True)
                     .encode(x=x_enc, y=y_enc, y2="y0:Q")
@@ -1061,69 +1119,81 @@ def plot_overlying_distributions(
                     line_rows.append({"x": xv, "y": yv, "group": gname})
         if line_rows:
             ldf = pl.DataFrame(line_rows)
-            layers.append(
+            line_enc_kw: dict[str, Any] = {
+                "x": x_enc,
+                "y": y_enc,
+                "color": color_enc,
+                "tooltip": [
+                    alt.Tooltip("group:N", title="Distribution"),
+                    alt.Tooltip("x:Q", format=".3f", title=x_label),
+                    alt.Tooltip("y:Q", format=".4f", title=y_title_left),
+                ],
+            }
+            if dash_enc is not None:
+                line_enc_kw["strokeDash"] = dash_enc
+            dens_layers.append(
                 alt.Chart(ldf)
-                .mark_line(strokeWidth=2.0)
-                .encode(
-                    x=x_enc,
-                    y=y_enc,
-                    color=alt.Color("group:N", title=None, legend=legend_obj),
-                    tooltip=[
-                        alt.Tooltip("group:N", title="Distribution"),
-                        alt.Tooltip("x:Q", format=".3f", title=x_label),
-                        alt.Tooltip("y:Q", format=".4f", title=y_label),
-                    ],
-                )
+                .mark_line(strokeWidth=2.0, clip=True)
+                .encode(**line_enc_kw)
             )
 
     if spikes:
         sp_rows: list[dict[str, Any]] = []
         pt_rows: list[dict[str, Any]] = []
         for gname, sx, sh in spikes:
-            y_end = max(float(sh) * spike_scale, 1e-5)
+            y_end = max(float(sh), 1e-5)
             sp_rows.append({"x": float(sx), "y": 0.0, "y2": y_end, "group": gname})
             pt_rows.append({"x": float(sx), "y": y_end, "group": gname})
         sdf = pl.DataFrame(sp_rows)
         pdf = pl.DataFrame(pt_rows)
-        layers.append(
+        sp_rule_kw: dict[str, Any] = {
+            "x": x_enc,
+            "y": y_prob_enc,
+            "y2": "y2:Q",
+            "color": color_enc,
+            "tooltip": [
+                alt.Tooltip("group:N", title="Spike"),
+                alt.Tooltip("x:Q", format=".3f", title=x_label),
+                alt.Tooltip("y2:Q", format=".4f", title="Probability"),
+            ],
+        }
+        if dash_enc is not None:
+            sp_rule_kw["strokeDash"] = dash_enc
+        spike_layers.append(
             alt.Chart(sdf)
-            .mark_rule(strokeWidth=2.2)
-            .encode(
-                x=x_enc,
-                y=y_enc,
-                y2="y2:Q",
-                color=alt.Color("group:N", title=None, legend=legend_obj),
-                tooltip=[
-                    alt.Tooltip("group:N", title="Spike"),
-                    alt.Tooltip("x:Q", format=".3f", title=x_label),
-                ],
-            )
+            .mark_rule(strokeWidth=2.2, clip=True)
+            .encode(**sp_rule_kw)
         )
-        layers.append(
+        spike_layers.append(
             alt.Chart(pdf)
-            .mark_point(shape="triangle-up", filled=True, size=110)
+            .mark_point(shape="triangle-up", filled=True, size=110, clip=True)
             .encode(
                 x=x_enc,
-                y=y_enc,
-                color=alt.Color("group:N", title=None, legend=legend_obj),
+                y=y_prob_enc,
+                color=color_enc,
                 tooltip=[
                     alt.Tooltip("group:N", title="Spike"),
                     alt.Tooltip("x:Q", format=".3f", title=x_label),
+                    alt.Tooltip("y:Q", format=".4f", title="Probability"),
                 ],
             )
         )
 
     if obs_x is not None and math.isfinite(obs_x):
         obs_df = pl.DataFrame([{"x": float(obs_x), "y": 0.0, "label": "Observed"}])
-        layers.append(
+        obs_layer = (
             alt.Chart(obs_df)
-            .mark_point(shape="cross", size=120, strokeWidth=2.5)
+            .mark_point(shape="cross", angle=45, size=110, strokeWidth=2.4, clip=False)
             .encode(
                 x=x_enc,
-                y=y_enc,
+                y=y_enc if (has_lines or not has_spikes) else y_prob_enc,
                 tooltip=[alt.Tooltip("label:N", title="Data"), alt.Tooltip("x:Q", format=".3f", title=x_label)],
             )
         )
+        if has_lines or not has_spikes:
+            dens_layers.append(obs_layer)
+        else:
+            spike_layers.append(obs_layer)
 
     if ci_intervals:
         bar_y = max_y * 1.08
@@ -1133,32 +1203,90 @@ def plot_overlying_distributions(
             if math.isfinite(c_lo) and math.isfinite(c_hi)
         ]
         if ci_rows:
-            layers.append(
+            ci_layer = (
                 alt.Chart(pl.DataFrame(ci_rows))
-                .mark_rule(strokeWidth=2.0)
-                .encode(x=alt.X("lo:Q", title=x_label), x2="hi:Q", y=alt.Y("y:Q", title=y_label))
+                .mark_rule(strokeWidth=2.0, clip=True)
+                .encode(
+                    x=alt.X("lo:Q", title=x_label, scale=alt.Scale(domain=list(x_domain))),
+                    x2="hi:Q",
+                    y=y_enc if (has_lines or not has_spikes) else y_prob_enc,
+                )
             )
+            if has_lines or not has_spikes:
+                dens_layers.append(ci_layer)
+            else:
+                spike_layers.append(ci_layer)
 
     if pe_rows:
-        pe_df = pl.DataFrame(pe_rows)
-        layers.append(
-            alt.Chart(pe_df)
-            .mark_point(filled=True, size=90)
-            .encode(
-                x=x_enc,
-                y=y_enc,
-                tooltip=[alt.Tooltip("label:N", title="Point estimate"), alt.Tooltip("x:Q", format=".3f", title=x_label)],
+        if dual_axis:
+            spike_xs = [float(sx) for _, sx, _ in spikes]
+            pe_spike = [r for r in pe_rows if any(abs(r["x"] - sx) < 1e-6 for sx in spike_xs)]
+            pe_dens = [r for r in pe_rows if r not in pe_spike]
+            if pe_dens:
+                dens_layers.append(
+                    alt.Chart(pl.DataFrame(pe_dens))
+                    .mark_point(filled=True, size=90, clip=True)
+                    .encode(
+                        x=x_enc,
+                        y=y_enc,
+                        tooltip=[alt.Tooltip("label:N", title="Point estimate"), alt.Tooltip("x:Q", format=".3f", title=x_label)],
+                    )
+                )
+            if pe_spike:
+                spike_layers.append(
+                    alt.Chart(pl.DataFrame(pe_spike))
+                    .mark_point(filled=True, size=90, clip=True)
+                    .encode(
+                        x=x_enc,
+                        y=y_prob_enc,
+                        tooltip=[alt.Tooltip("label:N", title="Point estimate"), alt.Tooltip("x:Q", format=".3f", title=x_label)],
+                    )
+                )
+        else:
+            pe_layer = (
+                alt.Chart(pl.DataFrame(pe_rows))
+                .mark_point(filled=True, size=90, clip=True)
+                .encode(
+                    x=x_enc,
+                    y=y_enc if has_lines else y_prob_enc,
+                    tooltip=[alt.Tooltip("label:N", title="Point estimate"), alt.Tooltip("x:Q", format=".3f", title=x_label)],
+                )
             )
-        )
+            if has_lines or not has_spikes:
+                dens_layers.append(pe_layer)
+            else:
+                spike_layers.append(pe_layer)
 
     if ci_label:
         lbl_df = pl.DataFrame([{"x": 0.5 * (x_domain[0] + x_domain[1]), "y": max_y * 1.18, "lbl": ci_label}])
-        layers.append(
+        lbl_layer = (
             alt.Chart(lbl_df)
-            .mark_text(baseline="bottom", fontSize=11)
-            .encode(x=x_enc, y=y_enc, text="lbl:N")
+            .mark_text(baseline="bottom", fontSize=11, clip=True)
+            .encode(x=x_enc, y=y_enc if (has_lines or not has_spikes) else y_prob_enc, text="lbl:N")
         )
+        if has_lines or not has_spikes:
+            dens_layers.append(lbl_layer)
+        else:
+            spike_layers.append(lbl_layer)
 
+    if dual_axis:
+        dens_grp = alt.layer(*dens_layers)
+        spike_grp = alt.layer(*spike_layers)
+        chart = alt.layer(dens_grp, spike_grp)
+        scale_kw: dict[str, Any] = {"y": "independent"}
+        if show_legend:
+            scale_kw["color"] = "shared"
+            if dash_prior:
+                scale_kw["strokeDash"] = "shared"
+        chart = chart.resolve_scale(**scale_kw)
+        if show_legend:
+            leg_kw: dict[str, Any] = {"color": "shared"}
+            if dash_prior:
+                leg_kw["strokeDash"] = "shared"
+            chart = chart.resolve_legend(**leg_kw)
+        return chart.properties(width=width, height=height)
+
+    layers = dens_layers + spike_layers
     if not layers:
         layers.append(
             alt.Chart(pl.DataFrame([{"x": x_domain[0], "y": 0.0}]))
@@ -1168,7 +1296,12 @@ def plot_overlying_distributions(
 
     chart = alt.layer(*layers)
     if show_legend and (lines or spikes):
-        chart = chart.resolve_scale(color="shared").resolve_legend(color="shared")
+        scale_kw = {"color": "shared"}
+        leg_kw = {"color": "shared"}
+        if dash_prior:
+            scale_kw["strokeDash"] = "shared"
+            leg_kw["strokeDash"] = "shared"
+        chart = chart.resolve_scale(**scale_kw).resolve_legend(**leg_kw)
     return chart.properties(width=width, height=height)
 
 
@@ -1286,7 +1419,7 @@ def plot_stacked_distributions(
             odf = pl.DataFrame([{"x": float(obs_x), "y": 0.0}])
             layers.append(
                 alt.Chart(odf)
-                .mark_point(shape="cross", size=90, strokeWidth=2.0)
+                .mark_point(shape="cross", angle=45, size=90, strokeWidth=2.0, clip=False)
                 .encode(
                     x=x_enc,
                     y=y_enc,
@@ -1321,13 +1454,14 @@ def plot_discrete_prediction(
     step = (1.0 / d) if prop else 1.0
     half_w = 0.44 * step
 
+    has_ci = bool(ci_intervals)
     tags: list[str] = []
     for xv in xs.tolist():
-        tag = "Normal"
+        tag = "Outside CI" if has_ci else "Probability"
         if ci_intervals:
             for c_lo, c_hi in ci_intervals:
                 if c_lo - 1e-9 <= xv <= c_hi + 1e-9:
-                    tag = "In CI"
+                    tag = "Inside CI"
                     break
         if obs_x is not None and abs(xv - obs_x) < 1e-9:
             tag = "Observed"
@@ -1346,10 +1480,15 @@ def plot_discrete_prediction(
     has_annot = bool(ci_intervals or pe_rows or ci_label)
     y_top = max_y * (1.28 if has_annot else 1.12)
     x_dom = [-0.5 / d, (n_future + 0.5) / d]
-    x_enc = alt.X("bin_start:Q", bin=alt.Bin(binned=True), title=x_label, scale=alt.Scale(domain=x_dom))
-    y_enc = alt.Y("prob:Q", title=y_label, scale=alt.Scale(domain=[0.0, y_top]))
+    x_scale = alt.Scale(domain=x_dom, nice=False)
+    x_enc = alt.X("bin_start:Q", bin=alt.Bin(binned=True), title=x_label, scale=x_scale)
+    x_pt_enc = alt.X("x:Q", title=x_label, scale=x_scale)
+    y_scale = alt.Scale(domain=[0.0, y_top])
+    y_enc = alt.Y("prob:Q", title=y_label, scale=y_scale)
+    y_pt_enc = alt.Y("y:Q", title=y_label, scale=y_scale)
 
-    has_colors = len(set(tags)) > 1
+    tag_order = [t for t in ("Inside CI", "Outside CI", "Observed", "Probability") if t in set(tags)]
+    has_colors = len(tag_order) > 1
     bar_enc: dict[str, Any] = {
         "x": x_enc,
         "x2": "bin_end:Q",
@@ -1360,9 +1499,14 @@ def plot_discrete_prediction(
         ],
     }
     if has_colors:
-        bar_enc["color"] = alt.Color("tag:N", title=None, legend=alt.Legend(title=None))
+        bar_enc["color"] = alt.Color(
+            "tag:N",
+            title=None,
+            sort=tag_order,
+            legend=alt.Legend(title="Region"),
+        )
 
-    layers: list[alt.Chart] = [alt.Chart(df).mark_bar(opacity=0.82, strokeWidth=0.6).encode(**bar_enc)]
+    layers: list[alt.Chart] = [alt.Chart(df).mark_bar(opacity=0.82, strokeWidth=0.6, clip=True).encode(**bar_enc)]
 
     if ci_intervals:
         bar_y = max_y * 1.10
@@ -1374,18 +1518,22 @@ def plot_discrete_prediction(
         if ci_rows:
             layers.append(
                 alt.Chart(pl.DataFrame(ci_rows))
-                .mark_rule(strokeWidth=2.0)
-                .encode(x=alt.X("lo:Q", title=x_label), x2="hi:Q", y=alt.Y("y:Q", title=y_label))
+                .mark_rule(strokeWidth=2.0, clip=True)
+                .encode(
+                    x=alt.X("lo:Q", title=x_label, scale=x_scale),
+                    x2="hi:Q",
+                    y=y_pt_enc,
+                )
             )
 
     if pe_rows:
         pe_df = pl.DataFrame(pe_rows)
         layers.append(
             alt.Chart(pe_df)
-            .mark_point(filled=True, size=90)
+            .mark_point(filled=True, size=90, clip=True)
             .encode(
-                x=alt.X("x:Q", title=x_label),
-                y=alt.Y("y:Q", title=y_label),
+                x=x_pt_enc,
+                y=y_pt_enc,
                 tooltip=[alt.Tooltip("label:N", title="Point estimate"), alt.Tooltip("x:Q", format=".3f", title=x_label)],
             )
         )
@@ -1394,8 +1542,8 @@ def plot_discrete_prediction(
         lbl_df = pl.DataFrame([{"x": 0.5 * (x_dom[0] + x_dom[1]), "y": max_y * 1.18, "lbl": ci_label}])
         layers.append(
             alt.Chart(lbl_df)
-            .mark_text(baseline="bottom", fontSize=11)
-            .encode(x=alt.X("x:Q", title=x_label), y=alt.Y("y:Q", title=y_label), text="lbl:N")
+            .mark_text(baseline="bottom", fontSize=11, clip=True)
+            .encode(x=x_pt_enc, y=y_pt_enc, text="lbl:N")
         )
 
     chart = alt.layer(*layers)
@@ -1441,8 +1589,19 @@ def plot_overlying_discrete_predictions(
     )
     layers: list[alt.Chart] = [lines]
     if obs_x is not None and math.isfinite(obs_x):
-        odf = pl.DataFrame([{"x": float(obs_x), "y": 0.0}])
-        layers.append(alt.Chart(odf).mark_point(shape="cross", size=110, strokeWidth=2.5).encode(x=x_enc, y=y_enc))
+        odf = pl.DataFrame([{"x": float(obs_x), "prob": 0.0, "label": "Observed"}])
+        layers.append(
+            alt.Chart(odf)
+            .mark_point(shape="cross", angle=45, size=110, strokeWidth=2.4, clip=False)
+            .encode(
+                x=x_enc,
+                y=y_enc,
+                tooltip=[
+                    alt.Tooltip("label:N", title="Data"),
+                    alt.Tooltip("x:Q", format=".3f", title=x_label),
+                ],
+            )
+        )
     return (
         alt.layer(*layers)
         .resolve_scale(color="shared")

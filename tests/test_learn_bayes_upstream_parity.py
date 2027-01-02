@@ -302,9 +302,20 @@ def test_marginal_flat_mode_hpd_spike_support_and_sequential_u_shape() -> None:
     )
     jt.assert_valid_document(r_sp.document)
     sp_plot = r_sp.plot("plotsPosterior").spec
-    stxt = [l for l in sp_plot["layer"] if isinstance(l.get("mark"), dict) and l["mark"].get("type") == "text"]
+    def _flatten_layers(spec: dict) -> list[dict]:
+        out: list[dict] = []
+        for l in spec.get("layer", []):
+            if "layer" in l:
+                out.extend(_flatten_layers(l))
+            else:
+                out.append(l)
+        return out
+    flat_sp = _flatten_layers(sp_plot)
+    stxt = [l for l in flat_sp if isinstance(l.get("mark"), dict) and l["mark"].get("type") == "text"]
     slbl = _spec_data_values(stxt[0], sp_plot)[0]["lbl"]
     assert slbl != "∅"
+    # Mixed continuous + spike marginal plot uses dual independent y-axes (Density left, Probability right)
+    assert sp_plot.get("resolve", {}).get("scale", {}).get("y") == "independent"
 
     ds = pl.DataFrame({"outcome": ["1", "0", "1", "0"]})
     r_seq = jt.run(

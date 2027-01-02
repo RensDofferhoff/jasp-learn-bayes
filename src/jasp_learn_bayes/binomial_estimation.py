@@ -563,23 +563,24 @@ def ls_binomial_estimation(
                         if n_obs > 10
                         else list(range(0, n_obs + 1))
                     )
-                    iters = list(reversed(iters))
                     for idx, m in enumerate(models, start=1):
                         items = []
                         for it in iters:
                             cs = sum(1 for v in y_seq[:it] if v == 1)
                             cf = it - cs
+                            lbl = f"Obs {it}"
                             if m.type == "spike":
-                                items.append((str(it), "spike", (m.spike_point, 1.0)))
+                                items.append((lbl, "spike", (m.spike_point, 1.0)))
                             else:
                                 gx, gy = beta_density_grid(cs, cf, m, which="Posterior")
-                                items.append((str(it), "beta", (gx, gy)))
+                                items.append((lbl, "beta", (gx, gy)))
                         report.plot(jasp.safe_slug_id("sequentialAnalysisIntervalEstimatePlot", m.name, idx), f"Sequential Interval Stacked: {m.name}", plot_stacked_distributions(
                                 items,
                                 highlight_ci=(
                                     opts.sequential_analysis_interval_estimate_plot_lower,
                                     opts.sequential_analysis_interval_estimate_plot_upper,
                                 ),
+                                row_height=60,
                             ))
             if (
                 opts.sequential_analysis_interval_estimate_plot
@@ -609,18 +610,18 @@ def ls_binomial_estimation(
                 if n_obs > 10
                 else list(range(0, n_obs + 1))
             )
-            iters = list(reversed(iters))
             for idx, m in enumerate(models, start=1):
                 items = []
                 for it in iters:
                     cs = sum(1 for v in y_seq[:it] if v == 1)
                     cf = it - cs
+                    lbl = f"Obs {it}"
                     if m.type == "spike":
-                        items.append((str(it), "spike", (m.spike_point, 1.0)))
+                        items.append((lbl, "spike", (m.spike_point, 1.0)))
                     else:
                         gx, gy = beta_density_grid(cs, cf, m, which="Posterior")
-                        items.append((str(it), "beta", (gx, gy)))
-                report.plot(jasp.safe_slug_id("plotsIterativeStacked", m.name, idx), f"Sequential Stacked Distributions: {m.name}", plot_stacked_distributions(items))
+                        items.append((lbl, "beta", (gx, gy)))
+                report.plot(jasp.safe_slug_id("plotsIterativeStacked", m.name, idx), f"Sequential Stacked Distributions: {m.name}", plot_stacked_distributions(items, row_height=60))
 
         if opts.sequential_analysis_posterior_updating_table:
             upd_rows: list[dict[str, Any]] = []

@@ -1115,6 +1115,16 @@ def _plot_alluvial(summary_rows: list[dict[str, Any]], opts: LSBinaryClassificat
         {"x0": 1.0, "x1": 1.08, "y0": 0.0, "y1": tn + fn, "label": "Test: Negative"},
         {"x0": 1.0, "x1": 1.08, "y0": tn + fn, "y1": 1.0, "label": "Test: Positive"},
     ]
+    strata_lbl_rows = [
+        row
+        for row in [
+            {"x": -0.04, "y": 0.5 * (tn + fp), "txt": "Neg", "h": tn + fp},
+            {"x": -0.04, "y": 0.5 * (tn + fp + 1.0), "txt": "Pos", "h": 1.0 - (tn + fp)},
+            {"x": 1.04, "y": 0.5 * (tn + fn), "txt": "Neg", "h": tn + fn},
+            {"x": 1.04, "y": 0.5 * (tn + fn + 1.0), "txt": "Pos", "h": 1.0 - (tn + fn)},
+        ]
+        if math.isfinite(row["h"]) and row["h"] >= 0.03
+    ]
 
     x_enc = alt.X("x:Q", title="Condition → Test", scale=alt.Scale(domain=[-0.1, 1.1]), axis=alt.Axis(values=[0.0, 1.0], labels=False))
     y_enc = alt.Y("y:Q", title="Proportion of Population", scale=alt.Scale(domain=[0.0, 1.0]))
@@ -1146,8 +1156,19 @@ def _plot_alluvial(summary_rows: list[dict[str, Any]], opts: LSBinaryClassificat
             tooltip=[alt.Tooltip("label:N", title="Stratum")],
         )
     )
+    layers: list[alt.Chart] = [ribbons, strata]
+    if strata_lbl_rows:
+        layers.append(
+            alt.Chart(pl.DataFrame(strata_lbl_rows))
+            .mark_text(fontSize=10, clip=True)
+            .encode(
+                x=x_enc,
+                y=y_enc,
+                text="txt:N",
+            )
+        )
     return (
-        alt.layer(ribbons, strata)
+        alt.layer(*layers)
         .resolve_scale(color="shared")
         .resolve_legend(color="shared")
         .properties(width=460, height=400)
@@ -1577,10 +1598,19 @@ def _plot_curves_with_ci(
     y_label: str,
     series_title: str,
     show_ci: bool,
+    series_order: Sequence[str] | None = None,
 ) -> alt.LayerChart:
-    x_enc = alt.X("x:Q", title=x_label, scale=alt.Scale(zero=False))
+    x_enc = alt.X(
+        "x:Q",
+        title=x_label,
+        scale=alt.Scale(zero=False),
+        axis=alt.Axis(tickCount=7),
+    )
     y_enc = alt.Y("y:Q", title=y_label, scale=alt.Scale(domain=[0.0, 1.0]))
-    col_enc = alt.Color("series:N", title=series_title, legend=alt.Legend(orient="bottom"))
+    col_kwargs: dict[str, Any] = {"title": series_title, "legend": alt.Legend(orient="bottom")}
+    if series_order is not None:
+        col_kwargs["sort"] = list(series_order)
+    col_enc = alt.Color("series:N", **col_kwargs)
 
     layers: list[alt.Chart] = [
         alt.Chart(pl.DataFrame({"x": [th_point]})).mark_rule(strokeDash=[5, 4], strokeWidth=1.5).encode(x=x_enc)
@@ -1661,6 +1691,7 @@ def _plot_test_characteristics(
             y_label="Probability",
             series_title="Characteristic",
             show_ci=opts.ci,
+            series_order=("Sensitivity", "Specificity"),
         )
 
     if opts.input_type == "pointEstimates":
@@ -1684,6 +1715,7 @@ def _plot_test_characteristics(
             y_label="Probability",
             series_title="Characteristic",
             show_ci=False,
+            series_order=("Sensitivity", "Specificity"),
         )
 
     assert flat_draws is not None
@@ -1710,6 +1742,7 @@ def _plot_test_characteristics(
         y_label="Probability",
         series_title="Characteristic",
         show_ci=opts.ci,
+        series_order=("Sensitivity", "Specificity"),
     )
 
 
@@ -1736,6 +1769,7 @@ def _plot_ppv_npv_by_threshold(
             y_label="Predictive Value",
             series_title="Predictive Value",
             show_ci=opts.ci,
+            series_order=("Positive", "Negative"),
         )
 
     if opts.input_type == "pointEstimates":
@@ -1759,6 +1793,7 @@ def _plot_ppv_npv_by_threshold(
             y_label="Predictive Value",
             series_title="Predictive Value",
             show_ci=False,
+            series_order=("Positive", "Negative"),
         )
 
     assert flat_draws is not None
@@ -1789,6 +1824,7 @@ def _plot_ppv_npv_by_threshold(
         y_label="Predictive Value",
         series_title="Predictive Value",
         show_ci=opts.ci,
+        series_order=("Positive", "Negative"),
     )
 
 
@@ -1816,6 +1852,7 @@ def _plot_ppv_npv_by_prevalence(
             y_label="Predictive Value",
             series_title="Predictive Value",
             show_ci=False,
+            series_order=("Positive", "Negative"),
         )
 
     assert flat_draws is not None
@@ -1841,6 +1878,7 @@ def _plot_ppv_npv_by_prevalence(
         y_label="Predictive Value",
         series_title="Predictive Value",
         show_ci=opts.ci,
+        series_order=("Positive", "Negative"),
     )
 
 
@@ -1885,7 +1923,7 @@ def _plot_estimates(
             x_enc = alt.X(
                 "x:Q",
                 title="Estimate" if is_last else None,
-                scale=alt.Scale(domain=[0.0, 1.0]),
+                scale=alt.Scale(domain=[0.0, 1.0], nice=False, padding=12),
                 axis=alt.Axis() if is_last else alt.Axis(labels=False, ticks=False, title=None),
             )
             dens_y = np.zeros_like(grid)
@@ -1948,9 +1986,13 @@ def _plot_estimates(
     df = pl.DataFrame({"label": labels, "estimate": ests})
     return (
         alt.Chart(df)
-        .mark_point(filled=True, size=85)
+        .mark_point(filled=True, size=85, clip=False)
         .encode(
-            x=alt.X("estimate:Q", title="Estimate", scale=alt.Scale(domain=[0.0, 1.0])),
+            x=alt.X(
+                "estimate:Q",
+                title="Estimate",
+                scale=alt.Scale(domain=[0.0, 1.0], nice=False, padding=12),
+            ),
             y=alt.Y("label:N", title=None, sort=labels),
             tooltip=[
                 alt.Tooltip("label:N", title="Statistic"),

@@ -1012,3 +1012,167 @@ def test_regression_binomial_testing_sequential_bf_header(bf_type: str, expected
     assert "tableIterative" in res.node_ids
     seq_plot = next(n for n in res.document.nodes if n.id == "sequentialAnalysisPredictivePerformancePlot")
     assert expected_label in json.dumps(seq_plot.spec, ensure_ascii=False)
+
+
+def _flatten_vl_layers(spec: dict[str, Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if "layer" in spec:
+        for ly in spec["layer"]:
+            out.extend(_flatten_vl_layers(ly))
+    else:
+        out.append(spec)
+    return out
+
+
+def test_p1_visual_parity_plots_regression() -> None:
+    """Regression suite for Learn Bayes P1 plot fixes (clipping, labels, ticks, legends, dual-axis)."""
+    # 1. Rare-prevalence binary classification: padded estimatesPlot, alluvial Pos/Neg labels, 7 x-ticks
+    r_bc = jt.run(
+        ls_binary_classification,
+        pl.DataFrame(),
+        {
+            "inputType": "pointEstimates",
+            "prevalence": 0.002,
+            "sensitivity": 0.9,
+            "specificity": 0.95,
+            "alluvialPlot": True,
+            "testCharacteristicsPlot": True,
+            "ppvNpvPlot": True,
+            "estimatesPlot": True,
+            "estimatesPlotPrevalence": True,
+            "estimatesPlotSensitivity": True,
+            "estimatesPlotSpecificity": True,
+        },
+        encoded=True,
+    )
+    jt.assert_valid_document(r_bc.document)
+
+    est_spec = next(n for n in r_bc.document.nodes if n.id == "estimatesPlot").spec
+    est_layers = _flatten_vl_layers(est_spec)
+    pt_layers = [
+        ly for ly in est_layers
+        if (ly["mark"]["type"] if isinstance(ly["mark"], dict) else ly["mark"]) == "point"
+    ]
+    assert pt_layers, "Expected point mark in estimatesPlot"
+    assert pt_layers[0]["mark"].get("clip") is False
+    x_sc = pt_layers[0]["encoding"]["x"]["scale"]
+    assert x_sc["domain"] == [0.0, 1.0]
+    assert x_sc["nice"] is False
+    assert x_sc["padding"] >= 10
+
+    alluv_spec = next(n for n in r_bc.document.nodes if n.id == "alluvialPlot").spec
+    alluv_json = json.dumps(alluv_spec)
+    assert '"Pos"' in alluv_json and '"Neg"' in alluv_json
+    alluv_texts = [
+        ly for ly in _flatten_vl_layers(alluv_spec)
+        if (ly["mark"]["type"] if isinstance(ly["mark"], dict) else ly["mark"]) == "text"
+    ]
+    assert alluv_texts, "Expected stratum text layer in alluvialPlot"
+
+    for pid in ("testCharacteristicsPlot", "ppvNpvPlot"):
+        c_spec = next(n for n in r_bc.document.nodes if n.id == pid).spec
+        c_layers = _flatten_vl_layers(c_spec)
+        assert any(
+            ly.get("encoding", {}).get("x", {}).get("axis", {}).get("tickCount") == 7
+            for ly in c_layers
+        ), f"{pid} should cap x-axis tickCount to 7"
+
+    # 2. Binomial estimation: outside-CI legend label (not "Normal"), nice=False discrete x-domain,
+    #    unclipped rotated observed cross, and ascending sequential stacked facet order
+    r_est = jt.run(
+        ls_binomial_estimation,
+        pl.DataFrame(),
+        {
+            "dataInputType": "sequence",
+            "dataSequenceSequenceOfObservations": "S,F,S,S,F,S",
+            "dataSequenceSuccesses": "S",
+            "dataSequenceFailures": "F",
+            "models": [
+                {"name": "TruncBeta", "type": "beta", "betaPriorAlpha": "2", "betaPriorBeta": "3",
+                 "truncationLower": 0.1, "truncationUpper": 0.9},
+            ],
+            "posteriorDistributionPlot": True,
+            "posteriorDistributionPlotType": "individual",
+            "posteriorDistributionPlotObservedProportion": True,
+            "posteriorDistributionPlotIndividualCi": True,
+            "posteriorDistributionPlotIndividualCiType": "HPD",
+            "posteriorPredictionNumberOfFutureTrials": 10,
+            "posteriorPredictionDistributionPlot": True,
+            "posteriorPredictionDistributionPlotType": "individual",
+            "posteriorPredictionDistributionPlotAsSampleProportion": True,
+            "posteriorPredictionDistributionPlotIndividualCi": True,
+            "posteriorPredictionDistributionPlotIndividualCiType": "HPD",
+            "sequentialAnalysisStackedDistributionsPlot": True,
+        },
+        encoded=True,
+    )
+    jt.assert_valid_document(r_est.document)
+
+    # Observed cross on individual posterior is rotated 45 deg and unclipped
+    post_spec = next(n for n in r_est.document.nodes if n.id.startswith("plotsPosterior")).spec
+    cross_layers = [
+        ly for ly in _flatten_vl_layers(post_spec)
+        if isinstance(ly.get("mark"), dict) and ly["mark"].get("shape") == "cross"
+    ]
+    assert cross_layers
+    assert cross_layers[0]["mark"].get("angle") == 45
+    assert cross_layers[0]["mark"].get("clip") is False
+
+    # Discrete prediction legend labels "Inside CI" / "Outside CI" (never "Normal") and nice=False on all layers
+    pred_spec = next(n for n in r_est.document.nodes if n.id.startswith("posteriorPredictionDistributionPlot")).spec
+    pred_json = json.dumps(pred_spec)
+    assert '"Inside CI"' in pred_json and '"Outside CI"' in pred_json
+    assert '"Normal"' not in pred_json
+    for ly in _flatten_vl_layers(pred_spec):
+        x_enc = ly.get("encoding", {}).get("x")
+        if isinstance(x_enc, dict) and "scale" in x_enc:
+            assert x_enc["scale"].get("nice") is False
+
+    # Sequential stacked panels ascending (Obs 0 -> Obs 6) with height == 60
+    stk_spec = next(n for n in r_est.document.nodes if n.id.startswith("plotsIterativeStacked")).spec
+    panels = stk_spec["vconcat"]
+    assert len(panels) == 7
+    assert '"Obs 0"' in json.dumps(panels[0]) and '"Obs 6"' in json.dumps(panels[-1])
+    assert panels[0]["height"] == 60
+
+    # 3. Binomial testing: dual independent y-axes on mixed spike+beta marginal prior/posterior
+    #    and observed marker present on joint overlying prior predictive plot
+    r_tst = jt.run(
+        ls_binomial_testing,
+        pl.DataFrame(),
+        {
+            "dataInputType": "counts",
+            "dataCountsSuccesses": 7,
+            "dataCountsFailures": 3,
+            "models": [
+                {"name": "H0", "priorWeight": "1", "type": "spike", "spikePoint": "0.5"},
+                {"name": "H1", "priorWeight": "2", "type": "beta", "betaPriorAlpha": "2", "betaPriorBeta": "2"},
+            ],
+            "priorAndPosteriorDistributionPlot": True,
+            "priorAndPosteriorDistributionPlotType": "marginal",
+            "posteriorDistributionPlotObservedProportion": True,
+            "priorPredictivePerformanceDistributionPlot": True,
+            "priorPredictivePerformanceDistributionPlotType": "joint",
+            "priorPredictivePerformanceDistributionPlotObservedNumberOfSuccessess": True,
+        },
+        encoded=True,
+    )
+    jt.assert_valid_document(r_tst.document)
+
+    pp_spec = next(n for n in r_tst.document.nodes if n.id == "priorAndPosterior_marginal").spec
+    assert pp_spec.get("resolve", {}).get("scale", {}).get("y") == "independent"
+    pp_json = json.dumps(pp_spec)
+    assert '"Density"' in pp_json and '"Probability"' in pp_json
+
+    joint_spec = next(n for n in r_tst.document.nodes if n.id == "priorPredictiveDistributionPlot").spec
+    joint_cross = [
+        ly for ly in _flatten_vl_layers(joint_spec)
+        if isinstance(ly.get("mark"), dict) and ly["mark"].get("shape") == "cross"
+    ]
+    assert joint_cross, "Joint overlying prior predictive plot must include observed cross marker"
+    assert joint_cross[0]["mark"].get("angle") == 45
+    assert joint_cross[0]["mark"].get("clip") is False
+    # Data for observed marker must use 'prob' matching y encoding
+    obs_ds_name = joint_cross[0]["data"]["name"]
+    obs_rows = joint_spec["datasets"][obs_ds_name]
+    assert obs_rows and "prob" in obs_rows[0] and obs_rows[0]["prob"] == 0.0
